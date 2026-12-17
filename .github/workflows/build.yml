@@ -10,8 +10,214 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew assembleFossDebug
+      - name: Add watch module
+        run: |
+          set -e
+          mkdir -p wear/src/main/java/org/fossify/messages/wear
+
+          cat > wear/build.gradle.kts <<'EOF'
+          plugins {
+              alias(libs.plugins.android)
+          }
+
+          android {
+              namespace = "org.fossify.messages.wear"
+              compileSdk = 36
+
+              defaultConfig {
+                  applicationId = "org.fossify.messages"
+                  minSdk = 30
+                  targetSdk = 33
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              buildTypes {
+                  debug {
+                      applicationIdSuffix = ".debug"
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              implementation("com.google.android.gms:play-services-wearable:19.0.0")
+          }
+          EOF
+
+          cat > wear/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-feature android:name="android.hardware.type.watch" />
+              <application
+                  android:label="SMS"
+                  android:theme="@android:style/Theme.DeviceDefault">
+                  <meta-data
+                      android:name="com.google.android.wearable.standalone"
+                      android:value="false" />
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > wear/src/main/java/org/fossify/messages/wear/MainActivity.kt <<'EOF'
+          package org.fossify.messages.wear
+
+          import android.app.Activity
+          import android.net.Uri
+          import android.os.Bundle
+          import android.widget.ArrayAdapter
+          import android.widget.ListView
+          import com.google.android.gms.wearable.DataClient
+          import com.google.android.gms.wearable.DataEventBuffer
+          import com.google.android.gms.wearable.DataMapItem
+          import com.google.android.gms.wearable.Wearable
+
+          class MainActivity : Activity(), DataClient.OnDataChangedListener {
+              private val items = ArrayList<String>()
+              private lateinit var adapter: ArrayAdapter<String>
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val list = ListView(this)
+                  adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, items)
+                  list.adapter = adapter
+                  setContentView(list)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  Wearable.getDataClient(this).addListener(this)
+                  reload()
+              }
+
+              override fun onPause() {
+                  Wearable.getDataClient(this).removeListener(this)
+                  super.onPause()
+              }
+
+              override fun onDataChanged(events: DataEventBuffer) {
+                  reload()
+              }
+
+              private fun reload() {
+                  val uri = Uri.Builder().scheme("wear").path("/sms").build()
+                  Wearable.getDataClient(this)
+                      .getDataItems(uri, DataClient.FILTER_PREFIX)
+                      .addOnSuccessListener { buffer ->
+                          val rows = ArrayList<Pair<Long, String>>()
+                          for (item in buffer) {
+                              val map = DataMapItem.fromDataItem(item).dataMap
+                              val prefix = if (map.getInt("type") == 2) "> " else ""
+                              val text = prefix + map.getString("address", "?") + "\n" + map.getString("body", "")
+                              rows.add(Pair(map.getLong("date"), text))
+                          }
+                          buffer.release()
+                          rows.sortByDescending { it.first }
+                          items.clear()
+                          for (r in rows) items.add(r.second)
+                          adapter.notifyDataSetChanged()
+                      }
+              }
+          }
+          EOF
+
+          cat > app/src/main/kotlin/org/fossify/messages/WatchSync.kt <<'EOF'
+          package org.fossify.messages
+
+          import android.content.Context
+          import android.database.ContentObserver
+          import android.net.Uri
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.Telephony
+          import com.google.android.gms.wearable.PutDataMapRequest
+          import com.google.android.gms.wearable.Wearable
+          import org.fossify.commons.helpers.ensureBackgroundThread
+
+          object WatchSync {
+              private const val LIMIT = 100
+
+              fun start(context: Context) {
+                  val app = context.applicationContext
+                  try {
+                      app.contentResolver.registerContentObserver(
+                          Uri.parse("content://sms"),
+                          true,
+                          object : ContentObserver(Handler(Looper.getMainLooper())) {
+                              override fun onChange(selfChange: Boolean) {
+                                  sync(app)
+                              }
+                          }
+                      )
+                  } catch (_: Exception) {
+                  }
+                  sync(app)
+              }
+
+              fun sync(context: Context) {
+                  ensureBackgroundThread {
+                      try {
+                          val client = Wearable.getDataClient(context)
+                          val columns = arrayOf(
+                              Telephony.Sms._ID,
+                              Telephony.Sms.ADDRESS,
+                              Telephony.Sms.BODY,
+                              Telephony.Sms.DATE,
+                              Telephony.Sms.TYPE
+                          )
+                          context.contentResolver.query(
+                              Telephony.Sms.CONTENT_URI,
+                              columns,
+                              null,
+                              null,
+                              "${Telephony.Sms.DATE} DESC LIMIT $LIMIT"
+                          )?.use { c ->
+                              while (c.moveToNext()) {
+                                  val req = PutDataMapRequest.create("/sms/${c.getLong(0)}")
+                                  req.dataMap.putString("address", c.getString(1) ?: "")
+                                  req.dataMap.putString("body", c.getString(2) ?: "")
+                                  req.dataMap.putLong("date", c.getLong(3))
+                                  req.dataMap.putInt("type", c.getInt(4))
+                                  client.putDataItem(req.asPutDataRequest().setUrgent())
+                              }
+                          }
+                      } catch (_: Exception) {
+                      }
+                  }
+              }
+          }
+          EOF
+
+          python3 - <<'PY'
+          def edit(path, old, new):
+              s = open(path, encoding="utf-8").read()
+              assert s.count(old) == 1, (path, old, s.count(old))
+              open(path, "w", encoding="utf-8").write(s.replace(old, new))
+
+          edit("settings.gradle.kts", 'include(":app")', 'include(":app")\ninclude(":wear")')
+          edit("app/build.gradle.kts",
+               "    implementation(libs.fossify.commons)\n",
+               "    implementation(libs.fossify.commons)\n    implementation(\"com.google.android.gms:play-services-wearable:19.0.0\")\n")
+          edit("app/src/main/kotlin/org/fossify/messages/App.kt",
+               "        super.onCreate()\n",
+               "        super.onCreate()\n        WatchSync.start(this)\n")
+          PY
+      - run: ./gradlew assembleFossDebug :wear:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: app/build/outputs/apk/foss/debug/*.apk
+          path: |
+            app/build/outputs/apk/foss/debug/*.apk
+            wear/build/outputs/apk/debug/*.apk
