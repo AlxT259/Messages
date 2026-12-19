@@ -87,24 +87,107 @@ jobs:
           package org.fossify.messages.wear
 
           import android.app.Activity
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
           import android.net.Uri
           import android.os.Bundle
-          import android.widget.ArrayAdapter
+          import android.text.TextUtils
+          import android.view.View
+          import android.view.ViewGroup
+          import android.widget.BaseAdapter
+          import android.widget.FrameLayout
+          import android.widget.LinearLayout
           import android.widget.ListView
+          import android.widget.TextView
           import com.google.android.gms.wearable.DataClient
           import com.google.android.gms.wearable.DataEventBuffer
           import com.google.android.gms.wearable.DataMapItem
           import com.google.android.gms.wearable.Wearable
 
+          class Msg(
+              val thread: Long,
+              val address: String,
+              val name: String,
+              val body: String,
+              val date: Long,
+              val type: Int
+          ) {
+              val key: String
+                  get() = if (thread != 0L) "t$thread" else "a$address"
+          }
+
+          class Row(val title: String, val text: String, val key: String?)
+
           class MainActivity : Activity(), DataClient.OnDataChangedListener {
-              private val items = ArrayList<String>()
-              private lateinit var adapter: ArrayAdapter<String>
+              private val all = ArrayList<Msg>()
+              private var openKey: String? = null
+              private lateinit var list: ListView
+              private val adapter = RowAdapter()
+
+              inner class RowAdapter : BaseAdapter() {
+                  var rows: List<Row> = emptyList()
+
+                  override fun getCount(): Int = rows.size
+
+                  override fun getItem(position: Int): Any = rows[position]
+
+                  override fun getItemId(position: Int): Long = position.toLong()
+
+                  override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                      val row = rows[position]
+                      val dp = resources.displayMetrics.density
+                      val outer = FrameLayout(this@MainActivity)
+                      outer.setPadding((12 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt(), (4 * dp).toInt())
+                      val box = LinearLayout(this@MainActivity)
+                      box.orientation = LinearLayout.VERTICAL
+                      box.setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+                      val bg = GradientDrawable()
+                      bg.setColor(Color.BLACK)
+                      bg.cornerRadius = 16 * dp
+                      box.background = bg
+                      val title = TextView(this@MainActivity)
+                      title.text = row.title
+                      title.setTextColor(Color.WHITE)
+                      title.setTypeface(null, Typeface.BOLD)
+                      val text = TextView(this@MainActivity)
+                      text.text = row.text
+                      text.setTextColor(Color.WHITE)
+                      if (row.key != null) {
+                          text.maxLines = 2
+                          text.ellipsize = TextUtils.TruncateAt.END
+                      }
+                      box.addView(title)
+                      box.addView(text)
+                      outer.addView(
+                          box,
+                          FrameLayout.LayoutParams(
+                              ViewGroup.LayoutParams.MATCH_PARENT,
+                              ViewGroup.LayoutParams.WRAP_CONTENT
+                          )
+                      )
+                      return outer
+                  }
+              }
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  val list = ListView(this)
-                  adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, items)
+                  val dp = resources.displayMetrics.density
+                  list = ListView(this)
+                  list.setBackgroundColor(Color.rgb(85, 85, 85))
+                  list.divider = null
+                  list.dividerHeight = 0
+                  list.setSelector(android.R.color.transparent)
+                  list.clipToPadding = false
+                  list.setPadding(0, (40 * dp).toInt(), 0, (40 * dp).toInt())
                   list.adapter = adapter
+                  list.setOnItemClickListener { _, _, position, _ ->
+                      val row = adapter.rows[position]
+                      if (row.key != null) {
+                          openKey = row.key
+                          render()
+                      }
+                  }
                   setContentView(list)
                   if (android.os.Build.VERSION.SDK_INT >= 33) {
                       requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
@@ -126,23 +209,61 @@ jobs:
                   reload()
               }
 
+              override fun onBackPressed() {
+                  if (openKey != null) {
+                      openKey = null
+                      render()
+                  } else {
+                      super.onBackPressed()
+                  }
+              }
+
+              private fun render() {
+                  val key = openKey
+                  if (key == null) {
+                      val groups = all.groupBy { it.key }
+                      val sorted = groups.values.sortedByDescending { g -> g.maxOf { it.date } }
+                      adapter.rows = sorted.map { g ->
+                          val last = g.maxByOrNull { it.date }!!
+                          val prefix = if (last.type == 2) "Вы: " else ""
+                          Row(last.name, prefix + last.body, last.key)
+                      }
+                      adapter.notifyDataSetChanged()
+                  } else {
+                      val msgs = all.filter { it.key == key }.sortedBy { it.date }
+                      adapter.rows = msgs.map { m ->
+                          Row(if (m.type == 2) "Вы" else m.name, m.body, null)
+                      }
+                      adapter.notifyDataSetChanged()
+                      list.setSelection(adapter.count - 1)
+                  }
+              }
+
               private fun reload() {
                   val uri = Uri.Builder().scheme("wear").path("/sms").build()
                   Wearable.getDataClient(this)
                       .getDataItems(uri, DataClient.FILTER_PREFIX)
                       .addOnSuccessListener { buffer ->
-                          val rows = ArrayList<Pair<Long, String>>()
+                          val fresh = ArrayList<Msg>()
                           for (item in buffer) {
                               val map = DataMapItem.fromDataItem(item).dataMap
-                              val prefix = if (map.getInt("type") == 2) "> " else ""
-                              val text = prefix + map.getString("address", "?") + "\n" + map.getString("body", "")
-                              rows.add(Pair(map.getLong("date"), text))
+                              val address = map.getString("address", "?") ?: "?"
+                              val name = map.getString("name", "") ?: ""
+                              fresh.add(
+                                  Msg(
+                                      map.getLong("thread"),
+                                      address,
+                                      if (name.isEmpty()) address else name,
+                                      map.getString("body", "") ?: "",
+                                      map.getLong("date"),
+                                      map.getInt("type")
+                                  )
+                              )
                           }
                           buffer.release()
-                          rows.sortByDescending { it.first }
-                          items.clear()
-                          for (r in rows) items.add(r.second)
-                          adapter.notifyDataSetChanged()
+                          all.clear()
+                          all.addAll(fresh)
+                          render()
                       }
               }
           }
@@ -169,7 +290,9 @@ jobs:
                       if (map.getInt("type") != 1) continue
                       val date = map.getLong("date")
                       if (System.currentTimeMillis() - date > 120000L) continue
-                      show(map.getString("address", "?") ?: "?", map.getString("body", "") ?: "", date)
+                      val address = map.getString("address", "?") ?: "?"
+                      val name = map.getString("name", "") ?: ""
+                      show(if (name.isEmpty()) address else name, map.getString("body", "") ?: "", date)
                   }
               }
 
@@ -202,6 +325,7 @@ jobs:
           import android.net.Uri
           import android.os.Handler
           import android.os.Looper
+          import android.provider.ContactsContract
           import android.provider.Telephony
           import com.google.android.gms.wearable.PutDataMapRequest
           import com.google.android.gms.wearable.Wearable
@@ -227,16 +351,45 @@ jobs:
                   sync(app)
               }
 
+              private fun contactName(context: Context, address: String, cache: HashMap<String, String>): String {
+                  if (address.isEmpty()) return address
+                  val cached = cache[address]
+                  if (cached != null) return cached
+                  var result = address
+                  try {
+                      val uri = Uri.withAppendedPath(
+                          ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+                          Uri.encode(address)
+                      )
+                      context.contentResolver.query(
+                          uri,
+                          arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
+                          null,
+                          null,
+                          null
+                      )?.use { c ->
+                          if (c.moveToFirst()) {
+                              result = c.getString(0) ?: address
+                          }
+                      }
+                  } catch (_: Exception) {
+                  }
+                  cache[address] = result
+                  return result
+              }
+
               fun sync(context: Context) {
                   ensureBackgroundThread {
                       try {
                           val client = Wearable.getDataClient(context)
+                          val names = HashMap<String, String>()
                           val columns = arrayOf(
                               Telephony.Sms._ID,
                               Telephony.Sms.ADDRESS,
                               Telephony.Sms.BODY,
                               Telephony.Sms.DATE,
-                              Telephony.Sms.TYPE
+                              Telephony.Sms.TYPE,
+                              Telephony.Sms.THREAD_ID
                           )
                           context.contentResolver.query(
                               Telephony.Sms.CONTENT_URI,
@@ -246,11 +399,14 @@ jobs:
                               "${Telephony.Sms.DATE} DESC LIMIT $LIMIT"
                           )?.use { c ->
                               while (c.moveToNext()) {
+                                  val address = c.getString(1) ?: ""
                                   val req = PutDataMapRequest.create("/sms/${c.getLong(0)}")
-                                  req.dataMap.putString("address", c.getString(1) ?: "")
+                                  req.dataMap.putString("address", address)
+                                  req.dataMap.putString("name", contactName(context, address, names))
                                   req.dataMap.putString("body", c.getString(2) ?: "")
                                   req.dataMap.putLong("date", c.getLong(3))
                                   req.dataMap.putInt("type", c.getInt(4))
+                                  req.dataMap.putLong("thread", c.getLong(5))
                                   client.putDataItem(req.asPutDataRequest().setUrgent())
                               }
                           }
