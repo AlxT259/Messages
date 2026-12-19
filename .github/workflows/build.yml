@@ -96,6 +96,9 @@ jobs:
                   <activity
                       android:name=".ContactPickActivity"
                       android:exported="false" />
+                  <activity
+                      android:name=".SettingsActivity"
+                      android:exported="false" />
               </application>
           </manifest>
           EOF
@@ -124,13 +127,31 @@ jobs:
               val name: String,
               val body: String,
               val date: Long,
-              val type: Int
+              val type: Int,
+              val status: Int
           ) {
               val key: String
                   get() = if (thread != 0L) "t$thread" else "a$address"
+
+              val outgoing: Boolean
+                  get() = type == 2 || type == 4 || type == 5 || type == 6
+
+              val stage: Int
+                  get() {
+                      if (type == 5 || status == 64) return -1
+                      if (type == 4 || type == 6) return 1
+                      if (type == 2) return if (status == 0) 3 else 2
+                      return 0
+                  }
           }
 
-          class Row(val title: String, val text: String, val key: String?, val action: String? = null)
+          class Row(
+              val title: String,
+              val text: String,
+              val key: String?,
+              val action: String? = null,
+              val stage: Int = 0
+          )
 
           class MainActivity : Activity(), DataClient.OnDataChangedListener {
               private val all = ArrayList<Msg>()
@@ -150,11 +171,21 @@ jobs:
 
                   override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
                       val row = rows[position]
-                      return when (row.action) {
-                          "plus" -> Ui.circle(this@MainActivity, "+")
-                          "reply" -> Ui.pill(this@MainActivity, "Ответить")
-                          else -> Ui.block(this@MainActivity, row.title, row.text, row.key != null)
+                      val ctx = this@MainActivity
+                      if (row.action == "top") {
+                          return Ui.topRow(
+                              ctx,
+                              { startActivity(Intent(ctx, SettingsActivity::class.java)) },
+                              { startActivity(Intent(ctx, ComposeActivity::class.java)) }
+                          )
                       }
+                      if (row.action == "reply") {
+                          return Ui.pill(ctx, "Ответить")
+                      }
+                      val style = Ui.style(ctx)
+                      val show = row.stage == -1 || row.stage >= 2 || (style == "dots" && row.stage >= 1)
+                      val indicator = if (show) DeliveryView(ctx, style, row.stage) else null
+                      return Ui.block(ctx, row.title, row.text, row.key != null, indicator)
                   }
               }
 
@@ -166,13 +197,11 @@ jobs:
                   list.dividerHeight = 0
                   list.setSelector(android.R.color.transparent)
                   list.clipToPadding = false
-                  list.setPadding(0, Ui.dp(this, 40), 0, Ui.dp(this, 40))
+                  list.setPadding(0, Ui.dp(this, 64), 0, Ui.dp(this, 64))
                   list.adapter = adapter
                   list.setOnItemClickListener { _, _, position, _ ->
                       val row = adapter.rows[position]
-                      if (row.action == "plus") {
-                          startActivity(Intent(this, ComposeActivity::class.java))
-                      } else if (row.action == "reply") {
+                      if (row.action == "reply") {
                           val last = all.filter { it.key == openKey }.maxByOrNull { it.date }
                           if (last != null) {
                               val intent = Intent(this, ComposeActivity::class.java)
@@ -180,7 +209,7 @@ jobs:
                               intent.putExtra("name", last.name)
                               startActivity(intent)
                           }
-                      } else if (row.key != null) {
+                      } else if (row.action == null && row.key != null) {
                           openKey = row.key
                           render()
                       }
@@ -246,10 +275,10 @@ jobs:
                       val groups = all.groupBy { it.key }
                       val sorted = groups.values.sortedByDescending { g -> g.maxOf { it.date } }
                       val rows = ArrayList<Row>()
-                      rows.add(Row("", "", null, "plus"))
+                      rows.add(Row("", "", null, "top"))
                       for (g in sorted) {
                           val last = g.maxByOrNull { it.date }!!
-                          val prefix = if (last.type == 2) "Вы: " else ""
+                          val prefix = if (last.outgoing) "Вы: " else ""
                           rows.add(Row(last.name, prefix + last.body, last.key))
                       }
                       adapter.rows = rows
@@ -258,7 +287,7 @@ jobs:
                       val msgs = all.filter { it.key == key }.sortedBy { it.date }
                       val rows = ArrayList<Row>()
                       for (m in msgs) {
-                          rows.add(Row(if (m.type == 2) "Вы" else m.name, m.body, null))
+                          rows.add(Row(if (m.outgoing) "Вы" else m.name, m.body, null, null, m.stage))
                       }
                       rows.add(Row("", "", null, "reply"))
                       adapter.rows = rows
@@ -284,7 +313,8 @@ jobs:
                                       if (name.isEmpty()) address else name,
                                       map.getString("body", "") ?: "",
                                       map.getLong("date"),
-                                      map.getInt("type")
+                                      map.getInt("type"),
+                                      map.getInt("status", -1)
                                   )
                               )
                           }
@@ -417,7 +447,8 @@ jobs:
                               Telephony.Sms.BODY,
                               Telephony.Sms.DATE,
                               Telephony.Sms.TYPE,
-                              Telephony.Sms.THREAD_ID
+                              Telephony.Sms.THREAD_ID,
+                              Telephony.Sms.STATUS
                           )
                           context.contentResolver.query(
                               Telephony.Sms.CONTENT_URI,
@@ -435,6 +466,7 @@ jobs:
                                   req.dataMap.putLong("date", c.getLong(3))
                                   req.dataMap.putInt("type", c.getInt(4))
                                   req.dataMap.putLong("thread", c.getLong(5))
+                                  req.dataMap.putInt("status", c.getInt(6))
                                   client.putDataItem(req.asPutDataRequest().setUrgent())
                               }
                           }
@@ -449,7 +481,10 @@ jobs:
           package org.fossify.messages.wear
 
           import android.content.Context
+          import android.graphics.Canvas
           import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.Path
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
           import android.text.TextUtils
@@ -461,8 +496,87 @@ jobs:
           import android.widget.LinearLayout
           import android.widget.TextView
 
+          class GearView(c: Context) : View(c) {
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              override fun onDraw(canvas: Canvas) {
+                  val cx = width / 2f
+                  val cy = height / 2f
+                  val r = Math.min(width, height) / 2f * 0.62f
+                  p.color = Color.WHITE
+                  p.style = Paint.Style.STROKE
+                  p.strokeWidth = r * 0.3f
+                  canvas.drawCircle(cx, cy, r * 0.6f, p)
+                  p.strokeWidth = r * 0.28f
+                  for (i in 0 until 8) {
+                      val a = Math.toRadians(i * 45.0)
+                      val cs = Math.cos(a).toFloat()
+                      val sn = Math.sin(a).toFloat()
+                      canvas.drawLine(cx + cs * r * 0.75f, cy + sn * r * 0.75f, cx + cs * r, cy + sn * r, p)
+                  }
+              }
+          }
+
+          class DeliveryView(c: Context, private val style: String, private val stage: Int) : View(c) {
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              override fun onDraw(canvas: Canvas) {
+                  val d = resources.displayMetrics.density
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (stage == -1) {
+                      p.style = Paint.Style.FILL
+                      p.color = Color.rgb(226, 75, 74)
+                      p.textSize = 14f * d
+                      p.typeface = Typeface.DEFAULT_BOLD
+                      p.textAlign = Paint.Align.RIGHT
+                      canvas.drawText("!", w, h * 0.85f, p)
+                      return
+                  }
+                  if (style == "dots") {
+                      val r = 3f * d
+                      val gap = 4f * d
+                      val colors = intArrayOf(
+                          Color.rgb(226, 75, 74),
+                          Color.rgb(239, 159, 39),
+                          Color.rgb(99, 153, 34)
+                      )
+                      p.style = Paint.Style.FILL
+                      for (i in 0 until 3) {
+                          if (i < stage) {
+                              p.color = colors[i]
+                              val cx = w - r - (2 - i) * (2 * r + gap)
+                              canvas.drawCircle(cx, h / 2f, r, p)
+                          }
+                      }
+                  } else {
+                      p.style = Paint.Style.STROKE
+                      p.color = Color.WHITE
+                      p.strokeWidth = 1.6f * d
+                      p.strokeCap = Paint.Cap.ROUND
+                      p.strokeJoin = Paint.Join.ROUND
+                      val cw = 9f * d
+                      val step = 5f * d
+                      val count = if (stage >= 3) 2 else if (stage == 2) 1 else 0
+                      for (i in 0 until count) {
+                          val x0 = w - cw - (count - 1 - i) * step
+                          val path = Path()
+                          path.moveTo(x0, h * 0.55f)
+                          path.lineTo(x0 + cw * 0.38f, h * 0.9f)
+                          path.lineTo(x0 + cw, h * 0.15f)
+                          canvas.drawPath(path, p)
+                      }
+                  }
+              }
+          }
+
           object Ui {
               val GRAY = Color.rgb(85, 85, 85)
+              const val PREFS = "settings"
+              const val KEY_STYLE = "delivery_style"
+
+              fun style(c: Context): String =
+                  c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_STYLE, "ticks") ?: "ticks"
 
               fun dp(c: Context, v: Int): Int = (v * c.resources.displayMetrics.density).toInt()
 
@@ -470,6 +584,13 @@ jobs:
                   val bg = GradientDrawable()
                   bg.setColor(color)
                   bg.cornerRadius = dp(c, radiusDp).toFloat()
+                  return bg
+              }
+
+              private fun oval(): GradientDrawable {
+                  val bg = GradientDrawable()
+                  bg.shape = GradientDrawable.OVAL
+                  bg.setColor(Color.BLACK)
                   return bg
               }
 
@@ -491,9 +612,9 @@ jobs:
                   return box
               }
 
-              fun wrap(c: Context, inner: View): FrameLayout {
+              fun wrap(c: Context, inner: View, side: Int = 18): FrameLayout {
                   val outer = FrameLayout(c)
-                  outer.setPadding(dp(c, 12), dp(c, 4), dp(c, 12), dp(c, 4))
+                  outer.setPadding(dp(c, side), dp(c, 4), dp(c, side), dp(c, 4))
                   outer.addView(
                       inner,
                       FrameLayout.LayoutParams(
@@ -504,7 +625,7 @@ jobs:
                   return outer
               }
 
-              fun block(c: Context, title: String, text: String, short: Boolean): View {
+              fun block(c: Context, title: String, text: String, short: Boolean, indicator: View? = null): View {
                   val box = card(c)
                   box.addView(white(c, title, true))
                   val body = white(c, text, false)
@@ -513,7 +634,30 @@ jobs:
                       body.ellipsize = TextUtils.TruncateAt.END
                   }
                   box.addView(body)
-                  return wrap(c, box)
+                  if (indicator == null) {
+                      return wrap(c, box)
+                  }
+                  val col = LinearLayout(c)
+                  col.orientation = LinearLayout.VERTICAL
+                  col.addView(
+                      box,
+                      LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          ViewGroup.LayoutParams.WRAP_CONTENT
+                      )
+                  )
+                  val line = LinearLayout(c)
+                  line.gravity = Gravity.END
+                  line.setPadding(0, dp(c, 2), dp(c, 10), 0)
+                  line.addView(indicator, LinearLayout.LayoutParams(dp(c, 36), dp(c, 14)))
+                  col.addView(
+                      line,
+                      LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          ViewGroup.LayoutParams.WRAP_CONTENT
+                      )
+                  )
+                  return wrap(c, col)
               }
 
               fun pill(c: Context, label: String): View {
@@ -521,21 +665,27 @@ jobs:
                   t.gravity = Gravity.CENTER
                   t.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10))
                   t.background = rounded(c, Color.BLACK, 100)
-                  return wrap(c, t)
+                  return wrap(c, t, 34)
               }
 
-              fun circle(c: Context, label: String): View {
-                  val size = dp(c, 48)
-                  val t = white(c, label, true)
-                  t.gravity = Gravity.CENTER
-                  t.textSize = 24f
-                  val bg = GradientDrawable()
-                  bg.shape = GradientDrawable.OVAL
-                  bg.setColor(Color.BLACK)
-                  t.background = bg
+              fun topRow(c: Context, onGear: () -> Unit, onPlus: () -> Unit): View {
+                  val plusSize = dp(c, 48)
+                  val gearSize = dp(c, 34)
+                  val plus = white(c, "+", true)
+                  plus.gravity = Gravity.CENTER
+                  plus.textSize = 24f
+                  plus.background = oval()
+                  plus.setOnClickListener { onPlus() }
+                  val gear = GearView(c)
+                  gear.background = oval()
+                  gear.setOnClickListener { onGear() }
                   val outer = FrameLayout(c)
                   outer.setPadding(0, dp(c, 4), 0, dp(c, 4))
-                  outer.addView(t, FrameLayout.LayoutParams(size, size, Gravity.CENTER_HORIZONTAL))
+                  outer.addView(plus, FrameLayout.LayoutParams(plusSize, plusSize, Gravity.CENTER_HORIZONTAL))
+                  val lp = FrameLayout.LayoutParams(gearSize, gearSize, Gravity.CENTER_HORIZONTAL)
+                  lp.topMargin = (plusSize - gearSize) / 2
+                  gear.translationX = -dp(c, 50).toFloat()
+                  outer.addView(gear, lp)
                   return outer
               }
 
@@ -622,7 +772,7 @@ jobs:
                   val scroll = ScrollView(this)
                   scroll.setBackgroundColor(Ui.GRAY)
                   scroll.clipToPadding = false
-                  scroll.setPadding(0, Ui.dp(this, 40), 0, Ui.dp(this, 40))
+                  scroll.setPadding(0, Ui.dp(this, 64), 0, Ui.dp(this, 64))
                   scroll.addView(root)
                   setContentView(scroll)
               }
@@ -675,6 +825,78 @@ jobs:
           }
           EOF
 
+          cat > wear/src/main/java/org/fossify/messages/wear/SettingsActivity.kt <<'EOF'
+          package org.fossify.messages.wear
+
+          import android.app.Activity
+          import android.content.res.ColorStateList
+          import android.graphics.Color
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.view.ViewGroup
+          import android.widget.CheckBox
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+
+          class SettingsActivity : Activity() {
+              private lateinit var ticks: CheckBox
+              private lateinit var dots: CheckBox
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+
+                  val head = Ui.card(this)
+                  head.addView(Ui.white(this, "Вид отображения отчётов о доставке", true))
+                  root.addView(Ui.wrap(this, head))
+
+                  ticks = option(root, "Галки", "ticks")
+                  dots = option(root, "Точки", "dots")
+                  val footer = Ui.card(this)
+                  footer.addView(Ui.white(this, "\uD83D\uDD95Made with hate to Google\uD83D\uDD95", true))
+                  root.addView(Ui.wrap(this, footer))
+                  refresh()
+
+                  val scroll = ScrollView(this)
+                  scroll.setBackgroundColor(Ui.GRAY)
+                  scroll.clipToPadding = false
+                  scroll.setPadding(0, Ui.dp(this, 64), 0, Ui.dp(this, 64))
+                  scroll.addView(root)
+                  setContentView(scroll)
+              }
+
+              private fun option(root: LinearLayout, label: String, key: String): CheckBox {
+                  val card = Ui.card(this)
+                  card.orientation = LinearLayout.HORIZONTAL
+                  card.gravity = Gravity.CENTER_VERTICAL
+                  card.addView(
+                      Ui.white(this, label, false),
+                      LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                  )
+                  val cb = CheckBox(this)
+                  cb.buttonTintList = ColorStateList.valueOf(Color.WHITE)
+                  cb.isClickable = false
+                  cb.isFocusable = false
+                  card.addView(cb)
+                  card.setOnClickListener { select(key) }
+                  root.addView(Ui.wrap(this, card))
+                  return cb
+              }
+
+              private fun select(key: String) {
+                  getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putString(Ui.KEY_STYLE, key).apply()
+                  refresh()
+              }
+
+              private fun refresh() {
+                  val s = Ui.style(this)
+                  ticks.isChecked = s == "ticks"
+                  dots.isChecked = s == "dots"
+              }
+          }
+          EOF
+
           cat > wear/src/main/java/org/fossify/messages/wear/ContactPickActivity.kt <<'EOF'
           package org.fossify.messages.wear
 
@@ -712,7 +934,7 @@ jobs:
                   list.dividerHeight = 0
                   list.setSelector(android.R.color.transparent)
                   list.clipToPadding = false
-                  list.setPadding(0, Ui.dp(this, 40), 0, Ui.dp(this, 40))
+                  list.setPadding(0, Ui.dp(this, 64), 0, Ui.dp(this, 64))
                   list.adapter = adapter
                   list.setOnItemClickListener { _, _, position, _ ->
                       val r = rows[position]
