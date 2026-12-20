@@ -98,6 +98,7 @@ jobs:
                       android:exported="false" />
                   <activity
                       android:name=".SettingsActivity"
+                      android:theme="@style/NoSwipe"
                       android:exported="false" />
               </application>
           </manifest>
@@ -108,6 +109,8 @@ jobs:
 
           import android.app.Activity
           import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
           import android.net.Uri
           import android.os.Bundle
           import android.view.GestureDetector
@@ -150,11 +153,15 @@ jobs:
               val text: String,
               val key: String?,
               val action: String? = null,
-              val stage: Int = 0
+              val stage: Int = 0,
+              val dir: Int = 0,
+              val avatarName: String? = null,
+              val avatarKey: String? = null
           )
 
           class MainActivity : Activity(), DataClient.OnDataChangedListener {
               private val all = ArrayList<Msg>()
+              private val photos = HashMap<String, Bitmap>()
               private var openKey: String? = null
               private lateinit var list: ListView
               private lateinit var detector: GestureDetector
@@ -180,19 +187,29 @@ jobs:
                           )
                       }
                       if (row.action == "reply") {
-                          return Ui.pill(ctx, "Ответить")
+                          return Ui.pill(ctx, L.t(ctx, "reply"))
                       }
                       val style = Ui.style(ctx)
                       val show = row.stage == -1 || row.stage >= 2 || (style == "dots" && row.stage >= 1)
                       val indicator = if (show) DeliveryView(ctx, style, row.stage) else null
-                      return Ui.block(ctx, row.title, row.text, row.key != null, indicator)
+                      val shift = (ctx.resources.displayMetrics.widthPixels * 0.1f).toInt()
+                      var left = 0
+                      var right = 0
+                      if (row.dir == 1) right = shift
+                      if (row.dir == 2) left = shift
+                      var avatar: View? = null
+                      if (row.avatarName != null) {
+                          avatar = AvatarView(ctx, row.avatarName, photos[row.avatarKey ?: ""])
+                      }
+                      val size = if (row.key != null) 36 else 28
+                      return Ui.block(ctx, row.title, row.text, row.key != null, indicator, avatar, size, left, right)
                   }
               }
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   list = ListView(this)
-                  list.setBackgroundColor(Ui.GRAY)
+                  list.setBackgroundColor(Ui.bg(this))
                   list.divider = null
                   list.dividerHeight = 0
                   list.setSelector(android.R.color.transparent)
@@ -247,6 +264,7 @@ jobs:
 
               override fun onResume() {
                   super.onResume()
+                  list.setBackgroundColor(Ui.bg(this))
                   Wearable.getDataClient(this).addListener(this)
                   reload()
               }
@@ -278,8 +296,8 @@ jobs:
                       rows.add(Row("", "", null, "top"))
                       for (g in sorted) {
                           val last = g.maxByOrNull { it.date }!!
-                          val prefix = if (last.outgoing) "Вы: " else ""
-                          rows.add(Row(last.name, prefix + last.body, last.key))
+                          val prefix = if (last.outgoing) L.t(this, "you_prefix") else ""
+                          rows.add(Row(last.name, prefix + last.body, last.key, null, 0, 0, last.name, Avatars.key(last.address)))
                       }
                       adapter.rows = rows
                       adapter.notifyDataSetChanged()
@@ -287,7 +305,18 @@ jobs:
                       val msgs = all.filter { it.key == key }.sortedBy { it.date }
                       val rows = ArrayList<Row>()
                       for (m in msgs) {
-                          rows.add(Row(if (m.outgoing) "Вы" else m.name, m.body, null, null, m.stage))
+                          rows.add(
+                              Row(
+                                  if (m.outgoing) L.t(this, "you") else m.name,
+                                  m.body,
+                                  null,
+                                  null,
+                                  m.stage,
+                                  if (m.outgoing) 2 else 1,
+                                  if (m.outgoing) null else m.name,
+                                  Avatars.key(m.address)
+                              )
+                          )
                       }
                       rows.add(Row("", "", null, "reply"))
                       adapter.rows = rows
@@ -321,6 +350,25 @@ jobs:
                           buffer.release()
                           all.clear()
                           all.addAll(fresh)
+                          loadAvatars()
+                      }
+              }
+
+              private fun loadAvatars() {
+                  val uri = Uri.Builder().scheme("wear").path("/avatar").build()
+                  Wearable.getDataClient(this)
+                      .getDataItems(uri, DataClient.FILTER_PREFIX)
+                      .addOnSuccessListener { buffer ->
+                          for (item in buffer) {
+                              val key = item.uri.lastPathSegment ?: continue
+                              val bytes = DataMapItem.fromDataItem(item).dataMap.getByteArray("photo") ?: continue
+                              val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+                              photos[key] = bmp
+                          }
+                          buffer.release()
+                          render()
+                      }
+                      .addOnFailureListener {
                           render()
                       }
               }
@@ -380,6 +428,8 @@ jobs:
 
           import android.content.Context
           import android.database.ContentObserver
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
           import android.net.Uri
           import android.os.Handler
           import android.os.Looper
@@ -388,9 +438,12 @@ jobs:
           import com.google.android.gms.wearable.PutDataMapRequest
           import com.google.android.gms.wearable.Wearable
           import org.fossify.commons.helpers.ensureBackgroundThread
+          import java.io.ByteArrayOutputStream
+          import java.util.concurrent.ConcurrentHashMap
 
           object WatchSync {
               private const val LIMIT = 100
+              private val sentAvatars = ConcurrentHashMap.newKeySet<String>()
 
               fun start(context: Context) {
                   val app = context.applicationContext
@@ -436,6 +489,44 @@ jobs:
                   return result
               }
 
+              private fun photoBytes(context: Context, address: String): ByteArray? {
+                  var result: ByteArray? = null
+                  try {
+                      val uri = Uri.withAppendedPath(
+                          ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+                          Uri.encode(address)
+                      )
+                      var thumb: String? = null
+                      context.contentResolver.query(
+                          uri,
+                          arrayOf("photo_thumb_uri"),
+                          null,
+                          null,
+                          null
+                      )?.use { c ->
+                          if (c.moveToFirst()) {
+                              thumb = c.getString(0)
+                          }
+                      }
+                      val thumbUri = thumb
+                      if (thumbUri != null) {
+                          val stream = context.contentResolver.openInputStream(Uri.parse(thumbUri))
+                          if (stream != null) {
+                              val bmp = BitmapFactory.decodeStream(stream)
+                              stream.close()
+                              if (bmp != null) {
+                                  val scaled = Bitmap.createScaledBitmap(bmp, 64, 64, true)
+                                  val out = ByteArrayOutputStream()
+                                  scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                                  result = out.toByteArray()
+                              }
+                          }
+                      }
+                  } catch (_: Exception) {
+                  }
+                  return result
+              }
+
               fun sync(context: Context) {
                   ensureBackgroundThread {
                       try {
@@ -468,6 +559,16 @@ jobs:
                                   req.dataMap.putLong("thread", c.getLong(5))
                                   req.dataMap.putInt("status", c.getInt(6))
                                   client.putDataItem(req.asPutDataRequest().setUrgent())
+
+                                  val key = address.filter { it.isLetterOrDigit() }
+                                  if (key.isNotEmpty() && sentAvatars.add(key)) {
+                                      val photo = photoBytes(context, address)
+                                      if (photo != null) {
+                                          val pr = PutDataMapRequest.create("/avatar/$key")
+                                          pr.dataMap.putByteArray("photo", photo)
+                                          client.putDataItem(pr.asPutDataRequest().setUrgent())
+                                      }
+                                  }
                               }
                           }
                       } catch (_: Exception) {
@@ -571,9 +672,25 @@ jobs:
           }
 
           object Ui {
-              val GRAY = Color.rgb(85, 85, 85)
               const val PREFS = "settings"
               const val KEY_STYLE = "delivery_style"
+              const val KEY_BG = "bg_pos"
+              const val DEFAULT_BG = 0.0667f
+
+              fun colorAt(f: Float): Int {
+                  val x = Math.max(0f, Math.min(1f, f))
+                  if (x < 0.2f) {
+                      val v = (x / 0.2f * 255f).toInt()
+                      return Color.rgb(v, v, v)
+                  }
+                  val hue = (x - 0.2f) / 0.8f * 300f
+                  return Color.HSVToColor(floatArrayOf(hue, 0.65f, 0.6f))
+              }
+
+              fun bgPos(c: Context): Float =
+                  c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat(KEY_BG, DEFAULT_BG)
+
+              fun bg(c: Context): Int = colorAt(bgPos(c))
 
               fun style(c: Context): String =
                   c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_STYLE, "ticks") ?: "ticks"
@@ -612,9 +729,9 @@ jobs:
                   return box
               }
 
-              fun wrap(c: Context, inner: View, side: Int = 18): FrameLayout {
+              fun wrap(c: Context, inner: View, side: Int = 18, extraLeft: Int = 0, extraRight: Int = 0): FrameLayout {
                   val outer = FrameLayout(c)
-                  outer.setPadding(dp(c, side), dp(c, 4), dp(c, side), dp(c, 4))
+                  outer.setPadding(dp(c, side) + extraLeft, dp(c, 4), dp(c, side) + extraRight, dp(c, 4))
                   outer.addView(
                       inner,
                       FrameLayout.LayoutParams(
@@ -625,17 +742,39 @@ jobs:
                   return outer
               }
 
-              fun block(c: Context, title: String, text: String, short: Boolean, indicator: View? = null): View {
+              fun block(
+                  c: Context,
+                  title: String,
+                  text: String,
+                  short: Boolean,
+                  indicator: View? = null,
+                  avatar: View? = null,
+                  avatarDp: Int = 36,
+                  extraLeft: Int = 0,
+                  extraRight: Int = 0
+              ): View {
                   val box = card(c)
-                  box.addView(white(c, title, true))
+                  val textCol = LinearLayout(c)
+                  textCol.orientation = LinearLayout.VERTICAL
+                  textCol.addView(white(c, title, true))
                   val body = white(c, text, false)
                   if (short) {
                       body.maxLines = 2
                       body.ellipsize = TextUtils.TruncateAt.END
                   }
-                  box.addView(body)
+                  textCol.addView(body)
+                  if (avatar != null) {
+                      box.orientation = LinearLayout.HORIZONTAL
+                      box.gravity = Gravity.CENTER_VERTICAL
+                      val alp = LinearLayout.LayoutParams(dp(c, avatarDp), dp(c, avatarDp))
+                      alp.rightMargin = dp(c, 8)
+                      box.addView(avatar, alp)
+                      box.addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                  } else {
+                      box.addView(textCol)
+                  }
                   if (indicator == null) {
-                      return wrap(c, box)
+                      return wrap(c, box, 18, extraLeft, extraRight)
                   }
                   val col = LinearLayout(c)
                   col.orientation = LinearLayout.VERTICAL
@@ -657,7 +796,7 @@ jobs:
                           ViewGroup.LayoutParams.WRAP_CONTENT
                       )
                   )
-                  return wrap(c, col)
+                  return wrap(c, col, 18, extraLeft, extraRight)
               }
 
               fun pill(c: Context, label: String): View {
@@ -726,27 +865,27 @@ jobs:
                   root.orientation = LinearLayout.VERTICAL
 
                   val toCard = Ui.card(this)
-                  toCard.addView(Ui.white(this, "Кому", true))
-                  recipient = Ui.edit(this, "Номер или контакт")
+                  toCard.addView(Ui.white(this, L.t(this, "to"), true))
+                  recipient = Ui.edit(this, L.t(this, "hint_to"))
                   recipient.inputType = android.text.InputType.TYPE_CLASS_TEXT
                   toCard.addView(recipient)
                   root.addView(Ui.wrap(this, toCard))
 
-                  val contacts = Ui.pill(this, "Контакты")
+                  val contacts = Ui.pill(this, L.t(this, "contacts"))
                   contacts.setOnClickListener {
                       startActivityForResult(Intent(this, ContactPickActivity::class.java), 1)
                   }
                   root.addView(contacts)
 
                   val textCard = Ui.card(this)
-                  textCard.addView(Ui.white(this, "Сообщение", true))
-                  body = Ui.edit(this, "Текст")
+                  textCard.addView(Ui.white(this, L.t(this, "message"), true))
+                  body = Ui.edit(this, L.t(this, "hint_text"))
                   body.inputType = android.text.InputType.TYPE_CLASS_TEXT or
                       android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
                   textCard.addView(body)
                   root.addView(Ui.wrap(this, textCard))
 
-                  val send = Ui.pill(this, "Отправить")
+                  val send = Ui.pill(this, L.t(this, "send"))
                   send.setOnClickListener { send() }
                   root.addView(send)
 
@@ -770,7 +909,7 @@ jobs:
                   }
 
                   val scroll = ScrollView(this)
-                  scroll.setBackgroundColor(Ui.GRAY)
+                  scroll.setBackgroundColor(Ui.bg(this))
                   scroll.clipToPadding = false
                   scroll.setPadding(0, Ui.dp(this, 64), 0, Ui.dp(this, 64))
                   scroll.addView(root)
@@ -798,29 +937,192 @@ jobs:
                   val number = (chosenNumber ?: recipient.text.toString()).trim()
                   val text = body.text.toString().trim()
                   if (number.isEmpty() || text.isEmpty()) {
-                      Toast.makeText(this, "Заполни оба поля", Toast.LENGTH_SHORT).show()
+                      Toast.makeText(this, L.t(this, "fill_both"), Toast.LENGTH_SHORT).show()
                       return
                   }
                   val payload = (number + "\n" + text).toByteArray(Charsets.UTF_8)
                   Wearable.getNodeClient(this).connectedNodes
                       .addOnSuccessListener { nodes ->
                           if (nodes.isEmpty()) {
-                              Toast.makeText(this, "Телефон недоступен", Toast.LENGTH_LONG).show()
+                              Toast.makeText(this, L.t(this, "phone_unavailable"), Toast.LENGTH_LONG).show()
                           } else {
                               Wearable.getMessageClient(this)
                                   .sendMessage(nodes[0].id, "/send", payload)
                                   .addOnSuccessListener {
-                                      Toast.makeText(this, "Отправлено", Toast.LENGTH_SHORT).show()
+                                      Toast.makeText(this, L.t(this, "sent"), Toast.LENGTH_SHORT).show()
                                       finish()
                                   }
                                   .addOnFailureListener {
-                                      Toast.makeText(this, "Не отправлено", Toast.LENGTH_LONG).show()
+                                      Toast.makeText(this, L.t(this, "not_sent"), Toast.LENGTH_LONG).show()
                                   }
                           }
                       }
                       .addOnFailureListener {
-                          Toast.makeText(this, "Не отправлено", Toast.LENGTH_LONG).show()
+                          Toast.makeText(this, L.t(this, "not_sent"), Toast.LENGTH_LONG).show()
                       }
+              }
+          }
+          EOF
+
+          cat > wear/src/main/java/org/fossify/messages/wear/Lang.kt <<'EOF'
+          package org.fossify.messages.wear
+
+          import android.content.Context
+          import java.util.Locale
+
+          object L {
+              const val KEY_LANG = "lang"
+
+              private val T: Map<String, Array<String>> = mapOf(
+                  "reply" to arrayOf("Ответить", "Відповісти", "Reply"),
+                  "you" to arrayOf("Вы", "Ви", "You"),
+                  "you_prefix" to arrayOf("Вы: ", "Ви: ", "You: "),
+                  "delivery_title" to arrayOf(
+                      "Вид отображения отчётов о доставке",
+                      "Вигляд відображення звітів про доставку",
+                      "Delivery report style"
+                  ),
+                  "ticks" to arrayOf("Галки", "Галочки", "Ticks"),
+                  "dots" to arrayOf("Точки", "Крапки", "Dots"),
+                  "bg" to arrayOf("Цвет фона", "Колір фону", "Background color"),
+                  "language" to arrayOf("Язык", "Мова", "Language"),
+                  "to" to arrayOf("Кому", "Кому", "To"),
+                  "hint_to" to arrayOf("Номер или контакт", "Номер або контакт", "Number or contact"),
+                  "contacts" to arrayOf("Контакты", "Контакти", "Contacts"),
+                  "message" to arrayOf("Сообщение", "Повідомлення", "Message"),
+                  "hint_text" to arrayOf("Текст", "Текст", "Text"),
+                  "send" to arrayOf("Отправить", "Надіслати", "Send"),
+                  "fill_both" to arrayOf("Заполни оба поля", "Заповни обидва поля", "Fill in both fields"),
+                  "phone_unavailable" to arrayOf("Телефон недоступен", "Телефон недоступний", "Phone unavailable"),
+                  "sent" to arrayOf("Отправлено", "Надіслано", "Sent"),
+                  "not_sent" to arrayOf("Не отправлено", "Не надіслано", "Not sent"),
+                  "no_access" to arrayOf("Нет доступа к контактам", "Немає доступу до контактів", "No access to contacts"),
+                  "read_fail" to arrayOf("Не удалось прочитать контакты", "Не вдалося прочитати контакти", "Could not read contacts"),
+                  "no_contacts" to arrayOf("Контактов на часах нет", "Контактів на годиннику немає", "No contacts on the watch")
+              )
+
+              fun lang(c: Context): String {
+                  val saved = c.getSharedPreferences(Ui.PREFS, Context.MODE_PRIVATE).getString(KEY_LANG, null)
+                  if (saved != null && (saved == "ru" || saved == "uk" || saved == "en")) return saved
+                  val sys = Locale.getDefault().language
+                  return if (sys == "ru" || sys == "uk") sys else "en"
+              }
+
+              fun t(c: Context, key: String): String {
+                  val row = T[key] ?: return key
+                  val i = when (lang(c)) {
+                      "ru" -> 0
+                      "uk" -> 1
+                      else -> 2
+                  }
+                  return row[i]
+              }
+          }
+          EOF
+
+          cat > wear/src/main/java/org/fossify/messages/wear/Widgets.kt <<'EOF'
+          package org.fossify.messages.wear
+
+          import android.content.Context
+          import android.graphics.Bitmap
+          import android.graphics.BitmapShader
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.LinearGradient
+          import android.graphics.Matrix
+          import android.graphics.Paint
+          import android.graphics.RectF
+          import android.graphics.Shader
+          import android.graphics.Typeface
+          import android.view.MotionEvent
+          import android.view.View
+
+          object Avatars {
+              private val COLORS = intArrayOf(
+                  Color.rgb(198, 40, 40),
+                  Color.rgb(173, 20, 87),
+                  Color.rgb(106, 27, 154),
+                  Color.rgb(69, 39, 160),
+                  Color.rgb(40, 53, 147),
+                  Color.rgb(21, 101, 192),
+                  Color.rgb(0, 105, 92),
+                  Color.rgb(46, 125, 50),
+                  Color.rgb(191, 54, 12),
+                  Color.rgb(78, 52, 46),
+                  Color.rgb(55, 71, 79),
+                  Color.rgb(130, 95, 0)
+              )
+
+              fun key(address: String): String = address.filter { it.isLetterOrDigit() }
+
+              fun color(name: String): Int = COLORS[Math.abs(name.hashCode() % COLORS.size)]
+
+              fun letter(name: String): String {
+                  val ch = name.firstOrNull { it.isLetterOrDigit() }
+                  return if (ch == null) "#" else ch.uppercaseChar().toString()
+              }
+          }
+
+          class AvatarView(c: Context, private val name: String, private val photo: Bitmap?) : View(c) {
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              override fun onDraw(canvas: Canvas) {
+                  val cx = width / 2f
+                  val cy = height / 2f
+                  val r = Math.min(width, height) / 2f
+                  if (photo != null) {
+                      val shader = BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                      val m = Matrix()
+                      val sc = Math.max(width.toFloat() / photo.width, height.toFloat() / photo.height)
+                      m.setScale(sc, sc)
+                      shader.setLocalMatrix(m)
+                      p.style = Paint.Style.FILL
+                      p.shader = shader
+                      canvas.drawCircle(cx, cy, r, p)
+                      p.shader = null
+                  } else {
+                      p.style = Paint.Style.FILL
+                      p.color = Avatars.color(name)
+                      canvas.drawCircle(cx, cy, r, p)
+                      p.color = Color.WHITE
+                      p.textAlign = Paint.Align.CENTER
+                      p.textSize = r * 1.1f
+                      p.typeface = Typeface.DEFAULT_BOLD
+                      val fm = p.fontMetrics
+                      canvas.drawText(Avatars.letter(name), cx, cy - (fm.ascent + fm.descent) / 2f, p)
+                  }
+              }
+          }
+
+          class ColorBarView(c: Context, private var pos: Float, private val onChange: (Float) -> Unit) : View(c) {
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              override fun onDraw(canvas: Canvas) {
+                  val d = resources.displayMetrics.density
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  val steps = 60
+                  val colors = IntArray(steps + 1) { Ui.colorAt(it / steps.toFloat()) }
+                  val positions = FloatArray(steps + 1) { it / steps.toFloat() }
+                  p.style = Paint.Style.FILL
+                  p.shader = LinearGradient(0f, 0f, w, 0f, colors, positions, Shader.TileMode.CLAMP)
+                  canvas.drawRoundRect(RectF(0f, 0f, w, h), h / 2f, h / 2f, p)
+                  p.shader = null
+                  val cx = Math.max(h / 2f, Math.min(w - h / 2f, pos * w))
+                  p.style = Paint.Style.STROKE
+                  p.strokeWidth = 3f * d
+                  p.color = Color.WHITE
+                  canvas.drawCircle(cx, h / 2f, h / 2f - 2f * d, p)
+              }
+
+              override fun onTouchEvent(e: MotionEvent): Boolean {
+                  if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_MOVE) {
+                      parent?.requestDisallowInterceptTouchEvent(true)
+                      pos = Math.max(0f, Math.min(1f, e.x / width))
+                      onChange(pos)
+                      invalidate()
+                  }
+                  return true
               }
           }
           EOF
@@ -833,7 +1135,9 @@ jobs:
           import android.graphics.Color
           import android.graphics.Typeface
           import android.os.Bundle
+          import android.view.GestureDetector
           import android.view.Gravity
+          import android.view.MotionEvent
           import android.view.ViewGroup
           import android.widget.CheckBox
           import android.widget.LinearLayout
@@ -842,6 +1146,13 @@ jobs:
           class SettingsActivity : Activity() {
               private lateinit var ticks: CheckBox
               private lateinit var dots: CheckBox
+              private lateinit var langRu: CheckBox
+              private lateinit var langUk: CheckBox
+              private lateinit var langEn: CheckBox
+              private lateinit var scroll: ScrollView
+              private lateinit var bar: ColorBarView
+              private lateinit var detector: GestureDetector
+              private var downOnBar = false
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
@@ -849,10 +1160,28 @@ jobs:
                   root.orientation = LinearLayout.VERTICAL
 
                   val card = Ui.card(this)
-                  card.addView(Ui.white(this, "Вид отображения отчётов о доставке", true))
-                  ticks = option(card, "Галки", "ticks")
-                  dots = option(card, "Точки", "dots")
+                  card.addView(Ui.white(this, L.t(this, "delivery_title"), true))
+                  ticks = option(card, L.t(this, "ticks")) { selectStyle("ticks") }
+                  dots = option(card, L.t(this, "dots")) { selectStyle("dots") }
                   root.addView(Ui.wrap(this, card))
+
+                  val colorCard = Ui.card(this)
+                  colorCard.addView(Ui.white(this, L.t(this, "bg"), true))
+                  bar = ColorBarView(this, Ui.bgPos(this)) { pos ->
+                      getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putFloat(Ui.KEY_BG, pos).apply()
+                      scroll.setBackgroundColor(Ui.colorAt(pos))
+                  }
+                  val blp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 28))
+                  blp.topMargin = Ui.dp(this, 8)
+                  colorCard.addView(bar, blp)
+                  root.addView(Ui.wrap(this, colorCard))
+
+                  val langCard = Ui.card(this)
+                  langCard.addView(Ui.white(this, L.t(this, "language"), true))
+                  langRu = option(langCard, "Русский") { selectLang("ru") }
+                  langUk = option(langCard, "Українська") { selectLang("uk") }
+                  langEn = option(langCard, "English") { selectLang("en") }
+                  root.addView(Ui.wrap(this, langCard))
 
                   val footer = Ui.card(this)
                   val ft = Ui.white(this, "\uD83D\uDD95Made with hate\nto Google\uD83D\uDD95", true)
@@ -861,15 +1190,47 @@ jobs:
                   root.addView(Ui.wrap(this, footer))
                   refresh()
 
-                  val scroll = ScrollView(this)
-                  scroll.setBackgroundColor(Ui.GRAY)
+                  scroll = ScrollView(this)
+                  scroll.setBackgroundColor(Ui.bg(this))
                   scroll.clipToPadding = false
                   scroll.setPadding(0, Ui.dp(this, 64), 0, Ui.dp(this, 64))
                   scroll.addView(root)
+
+                  detector = GestureDetector(
+                      this,
+                      object : GestureDetector.SimpleOnGestureListener() {
+                          override fun onFling(
+                              e1: MotionEvent?,
+                              e2: MotionEvent,
+                              velocityX: Float,
+                              velocityY: Float
+                          ): Boolean {
+                              if (e1 == null || downOnBar) return false
+                              val dx = e2.x - e1.x
+                              val dy = e2.y - e1.y
+                              if (dx > 120f && Math.abs(dx) > 2f * Math.abs(dy)) {
+                                  finish()
+                                  return true
+                              }
+                              return false
+                          }
+                      }
+                  )
                   setContentView(scroll)
               }
 
-              private fun option(card: LinearLayout, label: String, key: String): CheckBox {
+              override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                  if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                      val loc = IntArray(2)
+                      bar.getLocationOnScreen(loc)
+                      downOnBar = ev.rawX >= loc[0] && ev.rawX <= loc[0] + bar.width &&
+                          ev.rawY >= loc[1] && ev.rawY <= loc[1] + bar.height
+                  }
+                  detector.onTouchEvent(ev)
+                  return super.dispatchTouchEvent(ev)
+              }
+
+              private fun option(card: LinearLayout, label: String, onSelect: () -> Unit): CheckBox {
                   val row = LinearLayout(this)
                   row.orientation = LinearLayout.HORIZONTAL
                   row.gravity = Gravity.CENTER_VERTICAL
@@ -882,20 +1243,29 @@ jobs:
                   cb.isClickable = false
                   cb.isFocusable = false
                   row.addView(cb)
-                  row.setOnClickListener { select(key) }
+                  row.setOnClickListener { onSelect() }
                   card.addView(row)
                   return cb
               }
 
-              private fun select(key: String) {
+              private fun selectStyle(key: String) {
                   getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putString(Ui.KEY_STYLE, key).apply()
                   refresh()
+              }
+
+              private fun selectLang(code: String) {
+                  getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putString(L.KEY_LANG, code).apply()
+                  recreate()
               }
 
               private fun refresh() {
                   val s = Ui.style(this)
                   ticks.isChecked = s == "ticks"
                   dots.isChecked = s == "dots"
+                  val l = L.lang(this)
+                  langRu.isChecked = l == "ru"
+                  langUk.isChecked = l == "uk"
+                  langEn.isChecked = l == "en"
               }
           }
           EOF
@@ -932,7 +1302,7 @@ jobs:
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   val list = ListView(this)
-                  list.setBackgroundColor(Ui.GRAY)
+                  list.setBackgroundColor(Ui.bg(this))
                   list.divider = null
                   list.dividerHeight = 0
                   list.setSelector(android.R.color.transparent)
@@ -964,7 +1334,7 @@ jobs:
                   if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                       load()
                   } else {
-                      Toast.makeText(this, "Нет доступа к контактам", Toast.LENGTH_LONG).show()
+                      Toast.makeText(this, L.t(this, "no_access"), Toast.LENGTH_LONG).show()
                   }
               }
 
@@ -988,11 +1358,11 @@ jobs:
                           }
                       }
                   } catch (e: Exception) {
-                      Toast.makeText(this, "Не удалось прочитать контакты", Toast.LENGTH_LONG).show()
+                      Toast.makeText(this, L.t(this, "read_fail"), Toast.LENGTH_LONG).show()
                   }
                   adapter.notifyDataSetChanged()
                   if (rows.isEmpty()) {
-                      Toast.makeText(this, "Контактов на часах нет", Toast.LENGTH_LONG).show()
+                      Toast.makeText(this, L.t(this, "no_contacts"), Toast.LENGTH_LONG).show()
                   }
               }
           }
