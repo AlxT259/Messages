@@ -831,6 +831,7 @@ jobs:
           import android.app.Activity
           import android.content.res.ColorStateList
           import android.graphics.Color
+          import android.graphics.Typeface
           import android.os.Bundle
           import android.view.Gravity
           import android.view.ViewGroup
@@ -847,14 +848,16 @@ jobs:
                   val root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
 
-                  val head = Ui.card(this)
-                  head.addView(Ui.white(this, "Вид отображения отчётов о доставке", true))
-                  root.addView(Ui.wrap(this, head))
+                  val card = Ui.card(this)
+                  card.addView(Ui.white(this, "Вид отображения отчётов о доставке", true))
+                  ticks = option(card, "Галки", "ticks")
+                  dots = option(card, "Точки", "dots")
+                  root.addView(Ui.wrap(this, card))
 
-                  ticks = option(root, "Галки", "ticks")
-                  dots = option(root, "Точки", "dots")
                   val footer = Ui.card(this)
-                  footer.addView(Ui.white(this, "\uD83D\uDD95Made with hate to Google\uD83D\uDD95", true))
+                  val ft = Ui.white(this, "\uD83D\uDD95Made with hate\nto Google\uD83D\uDD95", true)
+                  ft.gravity = Gravity.CENTER_HORIZONTAL
+                  footer.addView(ft)
                   root.addView(Ui.wrap(this, footer))
                   refresh()
 
@@ -866,21 +869,21 @@ jobs:
                   setContentView(scroll)
               }
 
-              private fun option(root: LinearLayout, label: String, key: String): CheckBox {
-                  val card = Ui.card(this)
-                  card.orientation = LinearLayout.HORIZONTAL
-                  card.gravity = Gravity.CENTER_VERTICAL
-                  card.addView(
-                      Ui.white(this, label, false),
-                      LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                  )
+              private fun option(card: LinearLayout, label: String, key: String): CheckBox {
+                  val row = LinearLayout(this)
+                  row.orientation = LinearLayout.HORIZONTAL
+                  row.gravity = Gravity.CENTER_VERTICAL
+                  row.setPadding(0, Ui.dp(this, 6), 0, 0)
+                  val t = Ui.white(this, label, false)
+                  t.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL))
+                  row.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                   val cb = CheckBox(this)
                   cb.buttonTintList = ColorStateList.valueOf(Color.WHITE)
                   cb.isClickable = false
                   cb.isFocusable = false
-                  card.addView(cb)
-                  card.setOnClickListener { select(key) }
-                  root.addView(Ui.wrap(this, card))
+                  row.addView(cb)
+                  row.setOnClickListener { select(key) }
+                  card.addView(row)
                   return cb
               }
 
