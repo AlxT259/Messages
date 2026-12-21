@@ -66,6 +66,8 @@ jobs:
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission android:name="android.permission.READ_CONTACTS" />
               <application
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
                   android:label="SMS"
                   android:theme="@android:style/Theme.DeviceDefault">
                   <meta-data
@@ -1489,6 +1491,78 @@ jobs:
                   }
               }
           }
+          EOF
+
+          mkdir -p wear/src/main/res/drawable wear/src/main/res/mipmap-anydpi-v26
+          cat > wear/src/main/res/drawable/ic_launcher_background.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:aapt="http://schemas.android.com/aapt"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path android:pathData="M0,0 h108 v108 h-108 z">
+                  <aapt:attr name="android:fillColor">
+                      <gradient
+                          android:type="radial"
+                          android:centerX="54"
+                          android:centerY="54"
+                          android:gradientRadius="54">
+                          <item android:offset="0.0" android:color="#1826F3" />
+                          <item android:offset="0.28" android:color="#1826F3" />
+                          <item android:offset="0.45" android:color="#0F1CB4" />
+                          <item android:offset="0.62" android:color="#070E78" />
+                          <item android:offset="0.80" android:color="#040650" />
+                          <item android:offset="1.0" android:color="#010220" />
+                      </gradient>
+                  </aapt:attr>
+              </path>
+              <path
+                  android:strokeColor="#6F7CFF"
+                  android:strokeAlpha="0.45"
+                  android:strokeWidth="0.47"
+                  android:pathData="M71.45,53.68 L80.31,53.51 M82.81,53.47 L90.63,53.32 M95.19,53.24 L98.72,53.17 M104.27,53.07 L107.60,53.01 M71.16,55.93 L77.94,56.69 M85.68,57.56 L89.77,58.02 M93.31,58.42 L101.90,59.39 M71.25,59.76 L82.43,63.49 M84.64,64.23 L94.81,67.63 M98.63,68.90 L102.71,70.26 M105.39,71.16 L107.12,71.73 M70.98,61.95 L78.90,65.66 M83.07,67.61 L90.26,70.97 M92.47,72.01 L95.67,73.50 M98.79,74.96 L104.72,77.74 M69.39,64.73 L75.19,68.78 M78.55,71.12 L86.88,76.92 M92.53,80.87 L96.80,83.84 M67.84,67.91 L74.59,74.70 M77.42,77.54 L85.76,85.92 M87.75,87.93 L92.52,92.72 M65.39,68.53 L67.46,71.17 M71.58,76.43 L77.67,84.21 M81.38,88.94 L88.09,97.50 M62.18,70.91 L65.76,78.30 M68.03,82.98 L72.63,92.48 M76.38,100.24 L78.40,104.41 M60.73,71.88 L63.84,80.14 M67.00,88.51 L70.66,98.24 M72.07,101.98 L73.74,106.41 M57.78,71.99 L58.71,76.41 M59.29,79.17 L60.01,82.62 M61.53,89.84 L62.39,93.92 M63.15,97.57 L64.49,103.95 M54.81,72.33 L55.15,80.27 M55.51,88.44 L55.97,98.81 M56.32,106.85 L56.46,109.95 M51.21,73.45 L49.57,84.96 M49.13,87.98 L48.48,92.52 M47.97,96.11 L47.24,101.16 M46.48,106.50 L46.06,109.43 M49.27,71.63 L47.63,77.74 M46.08,83.50 L43.08,94.68 M41.31,101.28 L39.48,108.09 M45.93,69.15 L40.71,78.94 M37.20,85.52 L32.09,95.11 M28.52,101.81 L27.66,103.42 M43.53,69.74 L41.56,72.71 M40.19,74.76 L37.49,78.83 M35.76,81.44 L32.40,86.48 M31.09,88.46 L29.43,90.96 M27.73,93.50 L25.57,96.76 M23.05,100.55 L22.99,100.63 M41.52,66.19 L37.75,69.87 M34.58,72.97 L30.08,77.35 M28.04,79.35 L20.42,86.78 M14.02,93.04 L13.93,93.12 M40.45,64.77 L35.69,68.56 M32.67,70.95 L24.49,77.46 M22.04,79.41 L19.53,81.41 M12.75,86.79 L10.16,88.85 M38.75,61.69 L31.82,65.17 M23.92,69.16 L14.30,74.00 M8.16,77.09 L3.99,79.20 M35.85,60.61 L28.53,63.27 M21.52,65.82 L15.91,67.86 M12.57,69.08 L2.89,72.60 M34.72,56.33 L24.43,57.57 M17.30,58.43 L12.30,59.03 M6.72,59.71 L0.56,60.45 M36.18,54.88 L30.86,55.14 M24.02,55.48 L12.42,56.06 M7.30,56.31 L-1.93,56.77 M36.28,50.32 L31.40,49.31 M27.89,48.58 L23.22,47.61 M19.86,46.91 L11.42,45.16 M3.30,43.47 L-0.83,42.62 M35.65,47.71 L32.09,46.49 M25.82,44.34 L15.24,40.72 M8.17,38.29 L1.02,35.84 M36.46,45.79 L31.03,43.25 M24.14,40.03 L13.50,35.05 M9.18,33.03 L3.28,30.27 M40.08,43.38 L36.79,40.86 M34.36,39.01 L25.50,32.25 M19.42,27.61 L15.99,24.99 M9.80,20.27 L9.48,20.03 M40.61,41.02 L37.61,38.12 M36.10,36.65 L27.67,28.48 M22.97,23.93 L17.41,18.54 M42.36,38.21 L36.17,29.81 M34.11,27.01 L30.98,22.77 M28.58,19.51 L25.51,15.36 M21.89,10.44 L20.77,8.92 M44.37,36.78 L41.35,31.38 M38.81,26.84 L34.78,19.64 M30.72,12.37 L27.41,6.44 M48.26,36.31 L45.87,28.98 M45.22,26.95 L43.07,20.33 M42.05,17.21 L41.12,14.32 M38.77,7.10 L37.36,2.77 M51.52,35.50 L50.73,29.62 M49.98,24.04 L48.91,16.11 M47.91,8.69 L47.39,4.77 M46.60,-1.10 L46.55,-1.50 M54.53,35.48 L54.76,27.43 M54.97,20.12 L55.29,8.91 M55.43,3.81 L55.60,-1.98 M57.01,35.16 L58.12,28.18 M59.03,22.52 L60.18,15.31 M61.53,6.82 L62.83,-1.30 M60.27,37.36 L63.10,29.84 M66.14,21.79 L69.86,11.91 M70.91,9.14 L72.35,5.31 M61.33,37.87 L62.84,34.54 M65.61,28.45 L69.77,19.29 M73.19,11.76 L75.01,7.76 M64.48,40.07 L71.06,31.33 M76.34,24.32 L79.33,20.34 M84.54,13.42 L87.67,9.25 M68.48,40.94 L71.78,37.96 M75.51,34.59 L81.18,29.47 M84.43,26.54 L87.96,23.35 M91.10,20.52 L95.58,16.48 M68.88,43.32 L71.45,41.47 M74.96,38.95 L81.96,33.93 M86.50,30.67 L89.40,28.58 M96.63,23.39 L99.49,21.34 M69.51,45.27 L72.43,43.63 M78.93,39.97 L83.66,37.30 M86.20,35.88 L92.12,32.54 M99.43,28.43 L102.80,26.53 M72.55,47.21 L80.19,44.41 M86.68,42.04 L90.25,40.73 M92.51,39.91 L101.14,36.75 M105.81,35.04 L106.59,34.75 M73.21,51.23 L76.92,50.70 M84.83,49.56 L88.40,49.05 M96.35,47.90 L103.37,46.89 M107.70,46.27 L109.43,46.02" />
+          </vector>
+          EOF
+
+          cat > wear/src/main/res/drawable/ic_launcher_foreground.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path android:fillColor="#000000" android:pathData="M39.00,54.00 a15.00,15.00 0 1,0 30.00,0 a15.00,15.00 0 1,0 -30.00,0" />
+              <path
+                  android:strokeColor="#000000"
+                  android:strokeAlpha="0.35"
+                  android:strokeWidth="1.9"
+                  android:strokeLineCap="round"
+                  android:strokeLineJoin="round"
+                  android:pathData="M47.95,72.12 A28.8,20.0 0 1,0 33.34,65.66 L34.40,80.30 L47.95,72.12" />
+              <path
+                  android:strokeColor="#FFFFFF"
+                  android:strokeWidth="1.9"
+                  android:strokeLineCap="round"
+                  android:strokeLineJoin="round"
+                  android:pathData="M46.55,69.32 A28.8,20.0 0 1,0 31.94,62.86 L33.00,77.50 L46.55,69.32" />
+          </vector>
+          EOF
+
+          cat > wear/src/main/res/values/colors.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#1E2FB0</color>
+          </resources>
+          EOF
+
+          cat > wear/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
           EOF
 
           python3 - <<'PY'
