@@ -36,8 +36,8 @@ jobs:
                   applicationId = "org.fossify.messages"
                   minSdk = 30
                   targetSdk = 33
-                  versionCode = 1
-                  versionName = "1.0"
+                  versionCode = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
+                  versionName = "0.9.0-pre"
               }
 
               buildTypes {
@@ -54,6 +54,8 @@ jobs:
 
           dependencies {
               implementation("com.google.android.gms:play-services-wearable:19.0.0")
+              implementation("androidx.wear:wear-remote-interactions:1.1.0")
+              implementation("com.google.guava:listenablefuture:1.0")
           }
           EOF
 
@@ -675,6 +677,7 @@ jobs:
               const val PREFS = "settings"
               const val KEY_STYLE = "delivery_style"
               const val KEY_BG = "bg_pos"
+              const val SUPPORT_URL = "https://github.com/AlxT259/Messages/blob/main/SUPPORT.md"
               const val DEFAULT_BG = 0.0667f
 
               fun colorAt(f: Float): Int {
@@ -822,7 +825,7 @@ jobs:
                   outer.setPadding(0, dp(c, 4), 0, dp(c, 4))
                   outer.addView(plus, FrameLayout.LayoutParams(plusSize, plusSize, Gravity.CENTER_HORIZONTAL))
                   val lp = FrameLayout.LayoutParams(gearSize, gearSize, Gravity.CENTER_HORIZONTAL)
-                  lp.topMargin = (plusSize - gearSize) / 2
+                  lp.topMargin = plusSize - gearSize
                   gear.translationX = -dp(c, 50).toFloat()
                   outer.addView(gear, lp)
                   return outer
@@ -986,6 +989,8 @@ jobs:
                   "dots" to arrayOf("Точки", "Крапки", "Dots"),
                   "bg" to arrayOf("Цвет фона", "Колір фону", "Background color"),
                   "language" to arrayOf("Язык", "Мова", "Language"),
+                  "version" to arrayOf("Версия", "Версія", "Version"),
+                  "support" to arrayOf("Поддержать автора", "Підтримати автора", "Support the author"),
                   "to" to arrayOf("Кому", "Кому", "To"),
                   "hint_to" to arrayOf("Номер или контакт", "Номер або контакт", "Number or contact"),
                   "contacts" to arrayOf("Контакты", "Контакти", "Contacts"),
@@ -1131,9 +1136,11 @@ jobs:
           package org.fossify.messages.wear
 
           import android.app.Activity
+          import android.content.Intent
           import android.content.res.ColorStateList
           import android.graphics.Color
           import android.graphics.Typeface
+          import android.net.Uri
           import android.os.Bundle
           import android.view.GestureDetector
           import android.view.Gravity
@@ -1142,6 +1149,7 @@ jobs:
           import android.widget.CheckBox
           import android.widget.LinearLayout
           import android.widget.ScrollView
+          import androidx.wear.remote.interactions.RemoteActivityHelper
 
           class SettingsActivity : Activity() {
               private lateinit var ticks: CheckBox
@@ -1183,11 +1191,29 @@ jobs:
                   langEn = option(langCard, "English") { selectLang("en") }
                   root.addView(Ui.wrap(this, langCard))
 
+                  val supportCard = Ui.card(this)
+                  supportCard.addView(Ui.white(this, L.t(this, "support"), true))
+                  supportCard.setOnClickListener { openSupport() }
+                  root.addView(Ui.wrap(this, supportCard))
+
                   val footer = Ui.card(this)
                   val ft = Ui.white(this, "\uD83D\uDD95Made with hate\nto Google\uD83D\uDD95", true)
                   ft.gravity = Gravity.CENTER_HORIZONTAL
                   footer.addView(ft)
                   root.addView(Ui.wrap(this, footer))
+
+                  var vt = "?"
+                  try {
+                      val pi = packageManager.getPackageInfo(packageName, 0)
+                      vt = (pi.versionName ?: "?") + " (" + pi.longVersionCode + ")"
+                  } catch (_: Exception) {
+                  }
+                  val verCard = Ui.card(this)
+                  val verText = Ui.white(this, L.t(this, "version") + " " + vt, false)
+                  verText.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL))
+                  verText.gravity = Gravity.CENTER_HORIZONTAL
+                  verCard.addView(verText)
+                  root.addView(Ui.wrap(this, verCard))
                   refresh()
 
                   scroll = ScrollView(this)
@@ -1246,6 +1272,13 @@ jobs:
                   row.setOnClickListener { onSelect() }
                   card.addView(row)
                   return cb
+              }
+
+              private fun openSupport() {
+                  val intent = Intent(Intent.ACTION_VIEW)
+                      .addCategory(Intent.CATEGORY_BROWSABLE)
+                      .setData(Uri.parse(Ui.SUPPORT_URL))
+                  RemoteActivityHelper(this).startRemoteActivity(intent)
               }
 
               private fun selectStyle(key: String) {
@@ -1431,6 +1464,8 @@ jobs:
                "        super.onCreate()\n        WatchSync.start(this)\n")
           PY
       - run: ./gradlew assembleFossDebug :wear:assembleDebug
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: apk
