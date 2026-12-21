@@ -37,7 +37,7 @@ jobs:
                   minSdk = 30
                   targetSdk = 33
                   versionCode = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
-                  versionName = "0.9.0-pre"
+                  versionName = "1.0"
               }
 
               buildTypes {
@@ -97,6 +97,9 @@ jobs:
                       android:exported="false" />
                   <activity
                       android:name=".ContactPickActivity"
+                      android:exported="false" />
+                  <activity
+                      android:name=".ChangelogActivity"
                       android:exported="false" />
                   <activity
                       android:name=".SettingsActivity"
@@ -584,6 +587,7 @@ jobs:
           package org.fossify.messages.wear
 
           import android.content.Context
+          import android.content.Intent
           import android.graphics.Canvas
           import android.graphics.Color
           import android.graphics.Paint
@@ -828,7 +832,25 @@ jobs:
                   lp.topMargin = plusSize - gearSize
                   gear.translationX = -dp(c, 50).toFloat()
                   outer.addView(gear, lp)
+                  val ver = white(c, versionLabel(c), false)
+                  ver.gravity = Gravity.CENTER
+                  ver.textSize = 10f
+                  ver.background = oval()
+                  ver.setOnClickListener { c.startActivity(Intent(c, ChangelogActivity::class.java)) }
+                  val vlp = FrameLayout.LayoutParams(gearSize, gearSize, Gravity.CENTER_HORIZONTAL)
+                  vlp.topMargin = plusSize - gearSize
+                  ver.translationX = dp(c, 50).toFloat()
+                  outer.addView(ver, vlp)
                   return outer
+              }
+
+              fun versionLabel(c: Context): String {
+                  var v = "?"
+                  try {
+                      v = c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "?"
+                  } catch (_: Exception) {
+                  }
+                  return "v.$v"
               }
 
               fun edit(c: Context, hint: String): EditText {
@@ -990,7 +1012,10 @@ jobs:
                   "bg" to arrayOf("Цвет фона", "Колір фону", "Background color"),
                   "language" to arrayOf("Язык", "Мова", "Language"),
                   "version" to arrayOf("Версия", "Версія", "Version"),
+                  "changelog" to arrayOf("Список изменений", "Список змін", "Changelog"),
+                  "changelog_empty" to arrayOf("Здесь пока ничего нет )", "Тут поки нічого немає )", "Nothing here yet )"),
                   "support" to arrayOf("Поддержать автора", "Підтримати автора", "Support the author"),
+                  "support_hint" to arrayOf("(откроется на телефоне)", "(відкриється на телефоні)", "(opens on the phone)"),
                   "to" to arrayOf("Кому", "Кому", "To"),
                   "hint_to" to arrayOf("Номер или контакт", "Номер або контакт", "Number or contact"),
                   "contacts" to arrayOf("Контакты", "Контакти", "Contacts"),
@@ -1132,6 +1157,44 @@ jobs:
           }
           EOF
 
+          cat > wear/src/main/java/org/fossify/messages/wear/ChangelogActivity.kt <<'EOF'
+          package org.fossify.messages.wear
+
+          import android.app.Activity
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+
+          class ChangelogActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+
+                  val card = Ui.card(this)
+                  val title = Ui.white(this, L.t(this, "changelog"), true)
+                  title.gravity = Gravity.CENTER_HORIZONTAL
+                  card.addView(title)
+                  val guy = Ui.white(this, "¯\\_(°_°)_/¯", false)
+                  guy.gravity = Gravity.CENTER_HORIZONTAL
+                  guy.textSize = 22f
+                  card.addView(guy)
+                  val note = Ui.white(this, L.t(this, "changelog_empty"), false)
+                  note.gravity = Gravity.CENTER_HORIZONTAL
+                  card.addView(note)
+                  root.addView(Ui.wrap(this, card))
+
+                  val scroll = ScrollView(this)
+                  scroll.setBackgroundColor(Ui.bg(this))
+                  scroll.clipToPadding = false
+                  scroll.setPadding(0, Ui.dp(this, 64), 0, Ui.dp(this, 64))
+                  scroll.addView(root)
+                  setContentView(scroll)
+              }
+          }
+          EOF
+
           cat > wear/src/main/java/org/fossify/messages/wear/SettingsActivity.kt <<'EOF'
           package org.fossify.messages.wear
 
@@ -1149,6 +1212,7 @@ jobs:
           import android.widget.CheckBox
           import android.widget.LinearLayout
           import android.widget.ScrollView
+          import android.widget.TextView
           import androidx.wear.remote.interactions.RemoteActivityHelper
 
           class SettingsActivity : Activity() {
@@ -1192,8 +1256,10 @@ jobs:
                   root.addView(Ui.wrap(this, langCard))
 
                   val supportCard = Ui.card(this)
-                  supportCard.addView(Ui.white(this, L.t(this, "support"), true))
-                  supportCard.setOnClickListener { openSupport() }
+                  val st = Ui.white(this, L.t(this, "support"), true)
+                  st.gravity = Gravity.CENTER_HORIZONTAL
+                  supportCard.addView(st)
+                  supportCard.setOnClickListener { openSupport(st) }
                   root.addView(Ui.wrap(this, supportCard))
 
                   val footer = Ui.card(this)
@@ -1202,18 +1268,6 @@ jobs:
                   footer.addView(ft)
                   root.addView(Ui.wrap(this, footer))
 
-                  var vt = "?"
-                  try {
-                      val pi = packageManager.getPackageInfo(packageName, 0)
-                      vt = (pi.versionName ?: "?") + " (" + pi.longVersionCode + ")"
-                  } catch (_: Exception) {
-                  }
-                  val verCard = Ui.card(this)
-                  val verText = Ui.white(this, L.t(this, "version") + " " + vt, false)
-                  verText.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL))
-                  verText.gravity = Gravity.CENTER_HORIZONTAL
-                  verCard.addView(verText)
-                  root.addView(Ui.wrap(this, verCard))
                   refresh()
 
                   scroll = ScrollView(this)
@@ -1274,7 +1328,9 @@ jobs:
                   return cb
               }
 
-              private fun openSupport() {
+              private fun openSupport(label: TextView) {
+                  label.text = L.t(this, "support_hint")
+                  label.postDelayed({ label.text = L.t(this, "support") }, 3000)
                   val intent = Intent(Intent.ACTION_VIEW)
                       .addCategory(Intent.CATEGORY_BROWSABLE)
                       .setData(Uri.parse(Ui.SUPPORT_URL))
