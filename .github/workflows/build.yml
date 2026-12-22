@@ -693,7 +693,7 @@ jobs:
               const val PREFS = "settings"
               const val KEY_STYLE = "delivery_style"
               const val KEY_BG = "bg_pos"
-              const val SUPPORT_URL = "https://github.com/AlxT259/Messages/blob/main/SUPPORT.md"
+              const val SUPPORT_URL = "https://github.com/AlxT259/Messages#support-the-author"
               const val DEFAULT_BG = 0.0667f
 
               fun colorAt(f: Float): Int {
