@@ -2,6 +2,8 @@
 
 **Vision SMS** is a Wear OS app: your SMS right on your watch. Read messages, reply, write new ones, see contact avatars and delivery reports.
 
+![Vision SMS screenshots](screenshots.png)
+
 It works as a pair: the watch app and a phone app (a modified Fossify Messages, [FossifyOrg/Messages](https://github.com/FossifyOrg/Messages), GPLv3). Install both from the [Releases](https://github.com/AlxT259/Messages/releases) page.
 
 The app is free and open source. If you like it and my vision is close to yours, you can buy the author a coffee. Any amount helps, thank you!
