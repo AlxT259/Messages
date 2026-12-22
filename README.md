@@ -1,44 +1,49 @@
-# Fossify Messages
-<img alt="Logo" src="graphics/icon.webp" width="120" />
+<p align="center">
+  <img src="icon.png" width="128" alt="Vision SMS icon">
+</p>
 
-<a href='https://play.google.com/store/apps/details?id=org.fossify.messages'><img alt='Get it on Google Play' src='https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png' height=80/></a> <a href="https://f-droid.org/packages/org.fossify.messages/"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on-en.svg" alt="Get it on F-Droid" height=80/></a> <a href="https://apt.izzysoft.de/fdroid/index/apk/org.fossify.messages"><img src="https://gitlab.com/IzzyOnDroid/repo/-/raw/master/assets/IzzyOnDroid.png" alt="Get it on IzzyOnDroid" height=80/></a>
+<h1 align="center">Vision SMS</h1>
 
-Fossify Messages is your trusted messaging companion, designed to enhance your messaging experience in various ways.
+<p align="center">SMS on your Wear OS watch</p>
 
-**📱 STAY CONNECTED WITH EASE:**  
-With Fossify Messages, you can effortlessly send SMS and MMS messages to stay connected with your loved ones. Enjoy SMS/MMS based group messaging and express yourself with photos, emojis, and quick greetings.
+            Read messages, reply, write new ones, see contact avatars and delivery reports, right on your wrist.
 
-**🚫 BLOCK UNWANTED MESSAGES:**  
-Take control of your messaging experience with a robust blocking feature, easily preventing unwanted messages, even from unknown contacts. You can also export and import blocked numbers for hassle-free backup. Additionally, customize your experience by preventing messages with specific words or phrases from reaching your inbox.
+![Vision SMS screenshots](screenshots.png)
 
-**🔒 EFFORTLESS SMS BACKUP:**  
-Say goodbye to worries about losing important messages. Fossify Messages offers convenient SMS backup functionality by allowing you to export and import your messages. This feature ensures that you can easily switch devices without losing your valuable conversations.
+It works as a pair: the watch app and a phone app (a modified Fossify Messages, [FossifyOrg/Messages](https://github.com/FossifyOrg/Messages), GPLv3). Install both from the [Releases](https://github.com/AlxT259/Messages/releases) page.
 
-**🚀 LIGHTNING-FAST AND LIGHTWEIGHT:**  
-Despite its powerful features, Fossify Messages boasts a remarkably small app size, making it quick and easy to download and install. Experience speed and efficiency while enjoying the peace of mind that comes with SMS backup.
+## Support the author
 
-**🔐 ENHANCED PRIVACY:**  
-Customize what appears on your lock screen for added privacy. Choose to display only the sender, message content, or nothing at all. Your messages are in your control.
+The app is free and open source. If you like it and my vision is close to yours, you can buy the author a coffee. Any amount helps, thank you!
 
-**🔍 EFFICIENT MESSAGE SEARCH:**  
-Say goodbye to endless scrolling through conversations. Fossify Messages simplifies message retrieval with a quick and efficient search feature. Find what you need, when you need it.
+### USDT (TRON, TRC-20)
 
-**🌈 MODERN DESIGN & USER-FRIENDLY INTERFACE:**  
-Enjoy a clean, modern design with a user-friendly interface. The app features a material design and a dark theme option, providing a visually appealing and comfortable user experience.
+`TVCrRhQE7FmtDr5aVoKC2xm9FED79GPXao`
 
-**🌐 OPEN-SOURCE TRANSPARENCY:**  
-Your privacy is a top priority. Fossify Messages operates without requiring an internet connection, guaranteeing message security and stability. Our app is completely free of ads and does not request unnecessary permissions. Moreover, it is fully open-source, providing you with peace of mind, as you have access to the source code for security and privacy audits.
+Send only USDT on the TRON (TRC-20) network. Anything else sent there is lost.
 
-Make the switch to Fossify Messages and experience messaging the way it should be – private, efficient, and user-friendly. Download now and join our community committed to safeguarding your messaging experience.
+### Bitcoin (BTC)
 
-➡️ Explore more Fossify apps: https://www.fossify.org<br>
-➡️ Open-Source Code: https://www.github.com/FossifyOrg<br>
-➡️ Join the community on Reddit: https://www.reddit.com/r/Fossify<br>
-➡️ Connect on Telegram: https://t.me/Fossify
+`bc1q0ldurk60fvq72ff6h9xrgvfp98g5y3y9px6qma`
 
-<div align="center">
-<img alt="App image" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1_en-US.png" width="30%">
-<img alt="App image" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2_en-US.png" width="30%">
-<img alt="App image" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3_en-US.png" width="30%">
-</div>
+Send only Bitcoin on the Bitcoin network.
 
+### Bank transfer, EUR (SEPA)
+
+| | |
+|---|---|
+| Receiver | TKACHENKO OLEKSII |
+| IBAN | GB63CLJU00997184043566 |
+| BIC | CLJUGB21 |
+
+For transfers from Europe by SEPA, EUR only. Usually arrives in 1-5 business days.
+
+### Bank transfer, USD (SWIFT)
+
+| | |
+|---|---|
+| Receiver | TKACHENKO OLEKSII |
+| IBAN | UA193220010000026209387217323 |
+| SWIFT/BIC | UNJSUAUKXXX |
+
+The sender pays bank fees. Intermediary banks may take their own fees, so for small amounts SEPA in euros is the cheapest bank option.
