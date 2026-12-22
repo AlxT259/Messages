@@ -6,7 +6,7 @@
 
 <p align="center">SMS on your Wear OS watch</p>
 
-            Read messages, reply, write new ones, see contact avatars and delivery reports, right on your wrist.
+Read messages, reply, write new ones, see contact avatars and delivery reports, right on your wrist.
 
 ![Vision SMS screenshots](screenshots.png)
 
