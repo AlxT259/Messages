@@ -1,23 +1,39 @@
 # Support the author
 
-This is an unofficial fork of [Fossify Messages](https://github.com/FossifyOrg/Messages) with a Wear OS companion app: your SMS on your watch, with replies, avatars and delivery reports.
+**Vision SMS** is a Wear OS app: your SMS right on your watch. Read messages, reply, write new ones, see contact avatars and delivery reports.
 
-The money below goes to the author of this fork, not to the Fossify team. The app is free and open source. If you like it, you can buy the author a coffee. Any amount helps, thank you!
+It works as a pair: the watch app and a phone app (a modified Fossify Messages, [FossifyOrg/Messages](https://github.com/FossifyOrg/Messages), GPLv3). Install both from the [Releases](https://github.com/AlxT259/Messages/releases) page.
+
+The app is free and open source. If you like it and my vision is close to yours, you can buy the author a coffee. Any amount helps, thank you!
 
 ## USDT (TRON, TRC-20)
 
 `TVCrRhQE7FmtDr5aVoKC2xm9FED79GPXao`
 
-Send only USDT on the TRON (TRC-20) network to this address. Anything else sent there is lost.
+Send only USDT on the TRON (TRC-20) network. Anything else sent there is lost.
 
-## Bank transfer
+## Bitcoin (BTC)
+
+`bc1q0ldurk60fvq72ff6h9xrgvfp98g5y3y9px6qma`
+
+Send only Bitcoin on the Bitcoin network.
+
+## Bank transfer, EUR (SEPA)
 
 | | |
 |---|---|
-| Recipient | <NAME SURNAME in Latin, as on the card> |
-| EUR IBAN (SEPA) | <EUR IBAN> |
-| USD IBAN (SWIFT) | <USD IBAN> |
-| Bank | <BANK NAME> |
-| SWIFT/BIC | <BIC> |
+| Receiver | TKACHENKO OLEKSII |
+| IBAN | GB63CLJU00997184043566 |
+| BIC | CLJUGB21 |
 
-The sender pays bank fees. Intermediary banks may take their own fees, so for small amounts a euro transfer by SEPA is the cheapest bank option.
+For transfers from Europe by SEPA, EUR only. Usually arrives in 1-5 business days.
+
+## Bank transfer, USD (SWIFT)
+
+| | |
+|---|---|
+| Receiver | TKACHENKO OLEKSII |
+| IBAN | UA193220010000026209387217323 |
+| SWIFT/BIC | UNJSUAUKXXX |
+
+The sender pays bank fees. Intermediary banks may take their own fees, so for small amounts SEPA in euros is the cheapest bank option.
