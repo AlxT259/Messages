@@ -9,7 +9,7 @@ on:
 permissions:
   contents: write
 env:
-  APP_VERSION: "1.1"
+  APP_VERSION: "1.2"
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -47,7 +47,7 @@ jobs:
                   minSdk = 30
                   targetSdk = 33
                   versionCode = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
-                  versionName = System.getenv("APP_VERSION") ?: "1.1"
+                  versionName = System.getenv("APP_VERSION") ?: "1.2"
               }
 
               buildTypes {
@@ -312,11 +312,7 @@ jobs:
                           pendingAddr = addr
                           pendingName = data.getStringExtra("name")
                           pendingUntil = System.currentTimeMillis() + 60000L
-                          DebugLog.add(this, "result addr=" + addr + " name=" + pendingName + " msgs=" + all.size)
                           render()
-                          if (pendingAddr != null) {
-                              DebugLog.add(this, "no match yet; known: " + all.map { it.address + "/" + it.name }.distinct().take(6).joinToString(", "))
-                          }
                       }
                   }
               }
@@ -342,13 +338,11 @@ jobs:
                   val pa = pendingAddr
                   if (pa != null) {
                       if (System.currentTimeMillis() > pendingUntil) {
-                          DebugLog.add(this, "timeout, pending=" + pa + " known: " + all.map { it.address + "/" + it.name }.distinct().take(6).joinToString(", "))
                           pendingAddr = null
                       } else {
                           val pn = pendingName
                           val hit = all.firstOrNull { sameAddr(it.address, pa) || (pn != null && it.name == pn) }
                           if (hit != null) {
-                              DebugLog.add(this, "hit key=" + hit.key + " addr=" + hit.address + " name=" + hit.name)
                               openKey = hit.key
                               pendingAddr = null
                           }
@@ -1112,7 +1106,6 @@ jobs:
               private fun send() {
                   val number = (chosenNumber ?: recipient.text.toString()).trim()
                   val text = body.text.toString().trim()
-                  DebugLog.add(this, "send number=" + number + " chosen=" + chosenNumber + " label=" + chosenLabel)
                   if (number.isEmpty() || text.isEmpty()) {
                       Toast.makeText(this, L.t(this, "fill_both"), Toast.LENGTH_SHORT).show()
                       return
@@ -1172,9 +1165,9 @@ jobs:
                   "version" to arrayOf("Версия", "Версія", "Version"),
                   "changelog" to arrayOf("Список изменений", "Список змін", "Changelog"),
                   "changelog_body" to arrayOf(
-                      "\u2022 Прокрутка вращением коронки на всех экранах.\n\u2022 Имя и фото контакта обновляются на часах после изменения контакта на телефоне.",
-                      "\u2022 Прокручування обертанням коронки на всіх екранах.\n\u2022 Ім'я та фото контакта оновлюються на годиннику після зміни контакта на телефоні.",
-                      "\u2022 Scrolling with the rotating crown on all screens.\n\u2022 Contact name and photo update on the watch after the contact changes on the phone."
+                      "\u2022 Имя и фото контакта обновляются на часах сразу, даже если приложение на телефоне выгружено из памяти.\n\u2022 После нового SMS на часы отправляется только изменившееся.\n\u2022 В настройках можно выбрать, сколько SMS принимать: 50, 100, 150 или 200.\n\u2022 Исправлено: после отправки сообщения открывается чат с получателем.",
+                      "\u2022 Ім'я та фото контакта оновлюються на годиннику одразу, навіть якщо застосунок на телефоні вивантажено з пам'яті.\n\u2022 Після нового SMS на годинник надсилається лише змінене.\n\u2022 У налаштуваннях можна вибрати, скільки SMS приймати: 50, 100, 150 або 200.\n\u2022 Виправлено: після надсилання повідомлення відкривається чат з одержувачем.",
+                      "\u2022 Contact name and photo update on the watch right away, even if the phone app is unloaded from memory.\n\u2022 After a new SMS only what changed is sent to the watch.\n\u2022 Settings let you choose how many SMS to receive: 50, 100, 150 or 200.\n\u2022 Fixed: the chat with the recipient opens after sending a message."
                   ),
                   "support" to arrayOf("Поддержать автора", "Підтримати автора", "Support the author"),
                   "support_hint" to arrayOf("(откроется на телефоне)", "(відкриється на телефоні)", "(opens on the phone)"),
@@ -1228,32 +1221,6 @@ jobs:
           import android.graphics.Typeface
           import android.view.MotionEvent
           import android.view.View
-          import java.text.SimpleDateFormat
-          import java.util.Date
-          import java.util.Locale
-
-          object DebugLog {
-              private const val KEY = "debug_log"
-
-              fun add(c: Context, line: String) {
-                  val p = c.getSharedPreferences(Ui.PREFS, Context.MODE_PRIVATE)
-                  val old = p.getString(KEY, "") ?: ""
-                  val lines = ArrayList(old.split("\n").filter { it.isNotEmpty() })
-                  val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-                  lines.add(stamp + " " + line)
-                  while (lines.size > 40) {
-                      lines.removeAt(0)
-                  }
-                  p.edit().putString(KEY, lines.joinToString("\n")).apply()
-              }
-
-              fun text(c: Context): String =
-                  c.getSharedPreferences(Ui.PREFS, Context.MODE_PRIVATE).getString(KEY, "") ?: ""
-
-              fun clear(c: Context) {
-                  c.getSharedPreferences(Ui.PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
-              }
-          }
 
           object Avatars {
               private val COLORS = intArrayOf(
@@ -1352,17 +1319,10 @@ jobs:
           import android.graphics.Typeface
           import android.os.Bundle
           import android.view.Gravity
-          import android.view.MotionEvent
           import android.widget.LinearLayout
           import android.widget.ScrollView
 
           class ChangelogActivity : Activity() {
-              private lateinit var scroll: ScrollView
-
-              override fun onGenericMotionEvent(ev: MotionEvent): Boolean {
-                  return Ui.rotaryScroll(this, ev, scroll) || super.onGenericMotionEvent(ev)
-              }
-
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   val root = LinearLayout(this)
@@ -1381,19 +1341,7 @@ jobs:
                   card.addView(changes)
                   root.addView(Ui.wrap(this, card))
 
-                  val logCard = Ui.card(this)
-                  logCard.addView(Ui.white(this, "Debug log (tap to clear)", true))
-                  val logText = Ui.white(this, DebugLog.text(this), false)
-                  logText.typeface = Typeface.MONOSPACE
-                  logText.textSize = 10f
-                  logCard.addView(logText)
-                  logCard.setOnClickListener {
-                      DebugLog.clear(this)
-                      logText.text = ""
-                  }
-                  root.addView(Ui.wrap(this, logCard))
-
-                  scroll = ScrollView(this)
+                  val scroll = ScrollView(this)
                   scroll.setBackgroundColor(Ui.bg(this))
                   scroll.clipToPadding = false
                   scroll.setPadding(0, Ui.dp(this, 64), 0, Ui.dp(this, 64))
