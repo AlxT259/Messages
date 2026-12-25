@@ -180,6 +180,9 @@ jobs:
               private val all = ArrayList<Msg>()
               private val photos = HashMap<String, Bitmap>()
               private var openKey: String? = null
+              private var pendingAddr: String? = null
+              private var pendingName: String? = null
+              private var pendingUntil = 0L
               private lateinit var list: ListView
               private lateinit var detector: GestureDetector
               private val adapter = RowAdapter()
@@ -200,7 +203,7 @@ jobs:
                           return Ui.topRow(
                               ctx,
                               { startActivity(Intent(ctx, SettingsActivity::class.java)) },
-                              { startActivity(Intent(ctx, ComposeActivity::class.java)) }
+                              { ctx.startActivityForResult(Intent(ctx, ComposeActivity::class.java), 7) }
                           )
                       }
                       if (row.action == "reply") {
@@ -241,7 +244,7 @@ jobs:
                               val intent = Intent(this, ComposeActivity::class.java)
                               intent.putExtra("address", last.address)
                               intent.putExtra("name", last.name)
-                              startActivity(intent)
+                              startActivityForResult(intent, 7)
                           }
                       } else if (row.action == null && row.key != null) {
                           openKey = row.key
@@ -286,6 +289,7 @@ jobs:
               override fun onResume() {
                   super.onResume()
                   list.setBackgroundColor(Ui.bg(this))
+                  Ui.sendLimit(this)
                   Wearable.getDataClient(this).addListener(this)
                   reload()
               }
@@ -299,7 +303,33 @@ jobs:
                   reload()
               }
 
+              @Deprecated("Deprecated in Java")
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == 7 && resultCode == RESULT_OK && data != null) {
+                      val addr = data.getStringExtra("address")
+                      if (addr != null) {
+                          pendingAddr = addr
+                          pendingName = data.getStringExtra("name")
+                          pendingUntil = System.currentTimeMillis() + 60000L
+                          DebugLog.add(this, "result addr=" + addr + " name=" + pendingName + " msgs=" + all.size)
+                          render()
+                          if (pendingAddr != null) {
+                              DebugLog.add(this, "no match yet; known: " + all.map { it.address + "/" + it.name }.distinct().take(6).joinToString(", "))
+                          }
+                      }
+                  }
+              }
+
+              private fun sameAddr(a: String, b: String): Boolean {
+                  val x = Avatars.key(a)
+                  val y = Avatars.key(b)
+                  if (x.isEmpty() || y.isEmpty()) return false
+                  return if (x.length >= 9 && y.length >= 9) x.takeLast(9) == y.takeLast(9) else x == y
+              }
+
               override fun onBackPressed() {
+                  pendingAddr = null
                   if (openKey != null) {
                       openKey = null
                       render()
@@ -309,6 +339,21 @@ jobs:
               }
 
               private fun render() {
+                  val pa = pendingAddr
+                  if (pa != null) {
+                      if (System.currentTimeMillis() > pendingUntil) {
+                          DebugLog.add(this, "timeout, pending=" + pa + " known: " + all.map { it.address + "/" + it.name }.distinct().take(6).joinToString(", "))
+                          pendingAddr = null
+                      } else {
+                          val pn = pendingName
+                          val hit = all.firstOrNull { sameAddr(it.address, pa) || (pn != null && it.name == pn) }
+                          if (hit != null) {
+                              DebugLog.add(this, "hit key=" + hit.key + " addr=" + hit.address + " name=" + hit.name)
+                              openKey = hit.key
+                              pendingAddr = null
+                          }
+                      }
+                  }
                   val key = openKey
                   if (key == null) {
                       val groups = all.groupBy { it.key }
@@ -371,7 +416,7 @@ jobs:
                           }
                           buffer.release()
                           all.clear()
-                          all.addAll(fresh)
+                          all.addAll(fresh.sortedByDescending { it.date }.take(Ui.limit(this)))
                           loadAvatars()
                       }
               }
@@ -464,7 +509,15 @@ jobs:
           import java.util.concurrent.ConcurrentHashMap
 
           object WatchSync {
-              private const val LIMIT = 100
+              private val lastSig = ConcurrentHashMap<Long, String>()
+
+              private fun limit(c: Context): Int =
+                  c.getSharedPreferences("watch_sync", Context.MODE_PRIVATE).getInt("limit", 100)
+
+              fun contactsChanged(context: Context) {
+                  sentAvatars.clear()
+                  sync(context)
+              }
               private val sentAvatars = ConcurrentHashMap.newKeySet<String>()
               private val handler = Handler(Looper.getMainLooper())
               private var pending: Runnable? = null
@@ -506,6 +559,10 @@ jobs:
                               }
                           }
                       )
+                  } catch (_: Exception) {
+                  }
+                  try {
+                      ContactsJob.schedule(app)
                   } catch (_: Exception) {
                   }
                   sync(app)
@@ -595,19 +652,30 @@ jobs:
                               columns,
                               null,
                               null,
-                              "${Telephony.Sms.DATE} DESC LIMIT $LIMIT"
+                              "${Telephony.Sms.DATE} DESC LIMIT ${limit(context)}"
                           )?.use { c ->
                               while (c.moveToNext()) {
+                                  val id = c.getLong(0)
                                   val address = c.getString(1) ?: ""
-                                  val req = PutDataMapRequest.create("/sms/${c.getLong(0)}")
-                                  req.dataMap.putString("address", address)
-                                  req.dataMap.putString("name", contactName(context, address, names))
-                                  req.dataMap.putString("body", c.getString(2) ?: "")
-                                  req.dataMap.putLong("date", c.getLong(3))
-                                  req.dataMap.putInt("type", c.getInt(4))
-                                  req.dataMap.putLong("thread", c.getLong(5))
-                                  req.dataMap.putInt("status", c.getInt(6))
-                                  client.putDataItem(req.asPutDataRequest().setUrgent())
+                                  val name = contactName(context, address, names)
+                                  val body = c.getString(2) ?: ""
+                                  val date = c.getLong(3)
+                                  val type = c.getInt(4)
+                                  val thread = c.getLong(5)
+                                  val status = c.getInt(6)
+                                  val sig = "$address|$name|$body|$date|$type|$thread|$status"
+                                  if (lastSig[id] != sig) {
+                                      val req = PutDataMapRequest.create("/sms/$id")
+                                      req.dataMap.putString("address", address)
+                                      req.dataMap.putString("name", name)
+                                      req.dataMap.putString("body", body)
+                                      req.dataMap.putLong("date", date)
+                                      req.dataMap.putInt("type", type)
+                                      req.dataMap.putLong("thread", thread)
+                                      req.dataMap.putInt("status", status)
+                                      client.putDataItem(req.asPutDataRequest().setUrgent())
+                                      lastSig[id] = sig
+                                  }
 
                                   val key = address.filter { it.isLetterOrDigit() }
                                   if (key.isNotEmpty() && sentAvatars.add(key)) {
@@ -650,6 +718,7 @@ jobs:
           import android.widget.LinearLayout
           import android.widget.ListView
           import android.widget.TextView
+          import com.google.android.gms.wearable.Wearable
 
           class GearView(c: Context) : View(c) {
               private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -729,6 +798,7 @@ jobs:
               const val PREFS = "settings"
               const val KEY_STYLE = "delivery_style"
               const val KEY_BG = "bg_pos"
+              const val KEY_LIMIT = "sms_limit"
               const val SUPPORT_URL = "https://github.com/AlxT259/Messages#support-the-author"
               const val DEFAULT_BG = 0.0667f
 
@@ -763,6 +833,18 @@ jobs:
                       return true
                   }
                   return false
+              }
+
+              fun limit(c: Context): Int =
+                  c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_LIMIT, 100)
+
+              fun sendLimit(c: Context) {
+                  val n = limit(c)
+                  Wearable.getNodeClient(c).connectedNodes.addOnSuccessListener { nodes ->
+                      if (nodes.isNotEmpty()) {
+                          Wearable.getMessageClient(c).sendMessage(nodes[0].id, "/limit", n.toString().toByteArray())
+                      }
+                  }
               }
 
               fun dp(c: Context, v: Int): Int = (v * c.resources.displayMetrics.density).toInt()
@@ -1030,6 +1112,7 @@ jobs:
               private fun send() {
                   val number = (chosenNumber ?: recipient.text.toString()).trim()
                   val text = body.text.toString().trim()
+                  DebugLog.add(this, "send number=" + number + " chosen=" + chosenNumber + " label=" + chosenLabel)
                   if (number.isEmpty() || text.isEmpty()) {
                       Toast.makeText(this, L.t(this, "fill_both"), Toast.LENGTH_SHORT).show()
                       return
@@ -1044,6 +1127,11 @@ jobs:
                                   .sendMessage(nodes[0].id, "/send", payload)
                                   .addOnSuccessListener {
                                       Toast.makeText(this, L.t(this, "sent"), Toast.LENGTH_SHORT).show()
+                                      val result = Intent().putExtra("address", number)
+                                      if (chosenNumber != null) {
+                                          result.putExtra("name", chosenLabel)
+                                      }
+                                      setResult(RESULT_OK, result)
                                       finish()
                                   }
                                   .addOnFailureListener {
@@ -1080,6 +1168,7 @@ jobs:
                   "dots" to arrayOf("Точки", "Крапки", "Dots"),
                   "bg" to arrayOf("Цвет фона", "Колір фону", "Background color"),
                   "language" to arrayOf("Язык", "Мова", "Language"),
+                  "limit_title" to arrayOf("Количество принимаемых SMS", "Кількість SMS, що приймаються", "Number of SMS received"),
                   "version" to arrayOf("Версия", "Версія", "Version"),
                   "changelog" to arrayOf("Список изменений", "Список змін", "Changelog"),
                   "changelog_body" to arrayOf(
@@ -1139,6 +1228,32 @@ jobs:
           import android.graphics.Typeface
           import android.view.MotionEvent
           import android.view.View
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          object DebugLog {
+              private const val KEY = "debug_log"
+
+              fun add(c: Context, line: String) {
+                  val p = c.getSharedPreferences(Ui.PREFS, Context.MODE_PRIVATE)
+                  val old = p.getString(KEY, "") ?: ""
+                  val lines = ArrayList(old.split("\n").filter { it.isNotEmpty() })
+                  val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+                  lines.add(stamp + " " + line)
+                  while (lines.size > 40) {
+                      lines.removeAt(0)
+                  }
+                  p.edit().putString(KEY, lines.joinToString("\n")).apply()
+              }
+
+              fun text(c: Context): String =
+                  c.getSharedPreferences(Ui.PREFS, Context.MODE_PRIVATE).getString(KEY, "") ?: ""
+
+              fun clear(c: Context) {
+                  c.getSharedPreferences(Ui.PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
+              }
+          }
 
           object Avatars {
               private val COLORS = intArrayOf(
@@ -1237,10 +1352,17 @@ jobs:
           import android.graphics.Typeface
           import android.os.Bundle
           import android.view.Gravity
+          import android.view.MotionEvent
           import android.widget.LinearLayout
           import android.widget.ScrollView
 
           class ChangelogActivity : Activity() {
+              private lateinit var scroll: ScrollView
+
+              override fun onGenericMotionEvent(ev: MotionEvent): Boolean {
+                  return Ui.rotaryScroll(this, ev, scroll) || super.onGenericMotionEvent(ev)
+              }
+
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   val root = LinearLayout(this)
@@ -1259,7 +1381,19 @@ jobs:
                   card.addView(changes)
                   root.addView(Ui.wrap(this, card))
 
-                  val scroll = ScrollView(this)
+                  val logCard = Ui.card(this)
+                  logCard.addView(Ui.white(this, "Debug log (tap to clear)", true))
+                  val logText = Ui.white(this, DebugLog.text(this), false)
+                  logText.typeface = Typeface.MONOSPACE
+                  logText.textSize = 10f
+                  logCard.addView(logText)
+                  logCard.setOnClickListener {
+                      DebugLog.clear(this)
+                      logText.text = ""
+                  }
+                  root.addView(Ui.wrap(this, logCard))
+
+                  scroll = ScrollView(this)
                   scroll.setBackgroundColor(Ui.bg(this))
                   scroll.clipToPadding = false
                   scroll.setPadding(0, Ui.dp(this, 64), 0, Ui.dp(this, 64))
@@ -1292,6 +1426,10 @@ jobs:
           class SettingsActivity : Activity() {
               private lateinit var ticks: CheckBox
               private lateinit var dots: CheckBox
+              private lateinit var lim50: CheckBox
+              private lateinit var lim100: CheckBox
+              private lateinit var lim150: CheckBox
+              private lateinit var lim200: CheckBox
               private lateinit var langRu: CheckBox
               private lateinit var langUk: CheckBox
               private lateinit var langEn: CheckBox
@@ -1310,6 +1448,14 @@ jobs:
                   ticks = option(card, L.t(this, "ticks")) { selectStyle("ticks") }
                   dots = option(card, L.t(this, "dots")) { selectStyle("dots") }
                   root.addView(Ui.wrap(this, card))
+
+                  val limitCard = Ui.card(this)
+                  limitCard.addView(Ui.white(this, L.t(this, "limit_title"), true))
+                  lim50 = option(limitCard, "50") { selectLimit(50) }
+                  lim100 = option(limitCard, "100") { selectLimit(100) }
+                  lim150 = option(limitCard, "150") { selectLimit(150) }
+                  lim200 = option(limitCard, "200") { selectLimit(200) }
+                  root.addView(Ui.wrap(this, limitCard))
 
                   val colorCard = Ui.card(this)
                   colorCard.addView(Ui.white(this, L.t(this, "bg"), true))
@@ -1420,6 +1566,12 @@ jobs:
                   refresh()
               }
 
+              private fun selectLimit(n: Int) {
+                  getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putInt(Ui.KEY_LIMIT, n).apply()
+                  Ui.sendLimit(this)
+                  refresh()
+              }
+
               private fun selectLang(code: String) {
                   getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putString(L.KEY_LANG, code).apply()
                   recreate()
@@ -1429,6 +1581,11 @@ jobs:
                   val s = Ui.style(this)
                   ticks.isChecked = s == "ticks"
                   dots.isChecked = s == "dots"
+                  val n = Ui.limit(this)
+                  lim50.isChecked = n == 50
+                  lim100.isChecked = n == 100
+                  lim150.isChecked = n == 150
+                  lim200.isChecked = n == 200
                   val l = L.lang(this)
                   langRu.isChecked = l == "ru"
                   langUk.isChecked = l == "uk"
@@ -1551,6 +1708,45 @@ jobs:
           </resources>
           EOF
 
+          cat > app/src/main/kotlin/org/fossify/messages/ContactsJob.kt <<'EOF'
+          package org.fossify.messages
+
+          import android.app.job.JobInfo
+          import android.app.job.JobParameters
+          import android.app.job.JobScheduler
+          import android.app.job.JobService
+          import android.content.ComponentName
+          import android.content.Context
+          import android.provider.ContactsContract
+
+          class ContactsJob : JobService() {
+              override fun onStartJob(params: JobParameters?): Boolean {
+                  WatchSync.contactsChanged(applicationContext)
+                  schedule(applicationContext)
+                  return false
+              }
+
+              override fun onStopJob(params: JobParameters?): Boolean = false
+
+              companion object {
+                  fun schedule(c: Context) {
+                      val info = JobInfo.Builder(4711, ComponentName(c, ContactsJob::class.java))
+                          .addTriggerContentUri(
+                              JobInfo.TriggerContentUri(
+                                  ContactsContract.Contacts.CONTENT_URI,
+                                  JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS
+                              )
+                          )
+                          .setTriggerContentUpdateDelay(2000)
+                          .setTriggerContentMaxDelay(10000)
+                          .build()
+                      val scheduler = c.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+                      scheduler.schedule(info)
+                  }
+              }
+          }
+          EOF
+
           cat > app/src/main/kotlin/org/fossify/messages/WatchReceiver.kt <<'EOF'
           package org.fossify.messages
 
@@ -1560,6 +1756,14 @@ jobs:
 
           class WatchReceiver : WearableListenerService() {
               override fun onMessageReceived(event: MessageEvent) {
+                  if (event.path == "/limit") {
+                      val n = String(event.data, Charsets.UTF_8).trim().toIntOrNull()
+                      if (n == 50 || n == 100 || n == 150 || n == 200) {
+                          getSharedPreferences("watch_sync", MODE_PRIVATE).edit().putInt("limit", n).apply()
+                          WatchSync.sync(applicationContext)
+                      }
+                      return
+                  }
                   if (event.path != "/send") return
                   val raw = String(event.data, Charsets.UTF_8)
                   val i = raw.indexOf('\n')
@@ -1667,6 +1871,10 @@ jobs:
                               android:pathPrefix="/send" />
                       </intent-filter>
                   </service>
+                  <service
+                      android:name=".ContactsJob"
+                      android:permission="android.permission.BIND_JOB_SERVICE"
+                      android:exported="false" />
               </application>""")
           edit("app/build.gradle.kts",
                "    implementation(libs.fossify.commons)\n",
