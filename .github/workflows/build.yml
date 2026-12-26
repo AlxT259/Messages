@@ -308,6 +308,7 @@ jobs:
                   super.onResume()
                   list.setBackgroundColor(Ui.bg(this))
                   Ui.sendLimit(this)
+                  Ui.sendNotif(this)
                   Wearable.getDataClient(this).addListener(this)
                   reload()
               }
@@ -435,7 +436,7 @@ jobs:
                           buffer.release()
                           all.clear()
                           val hidden = Ui.hidden(this)
-                          all.addAll(fresh.filter { !hidden.contains(it.id.toString()) }.sortedByDescending { it.date }.take(Ui.limit(this)))
+                          all.addAll(fresh.filter { !hidden.contains(it.id.toString() + ":" + it.date) }.sortedByDescending { it.date }.take(Ui.limit(this)))
                           loadAvatars()
                       }
               }
@@ -464,7 +465,7 @@ jobs:
               }
 
               private fun deleteMessage(m: Msg) {
-                  Ui.hide(this, m.id)
+                  Ui.hide(this, m.id, m.date)
                   Wearable.getDataClient(this).deleteDataItems(m.uri)
                   if (Ui.deleteOnPhone(this)) {
                       val payload = (m.id.toString() + "\n" + m.thread).toByteArray(Charsets.UTF_8)
@@ -516,6 +517,7 @@ jobs:
 
           class SmsListenerService : WearableListenerService() {
               override fun onDataChanged(events: DataEventBuffer) {
+                  if (Ui.notifMode(this) != "own") return
                   for (event in events) {
                       if (event.type != DataEvent.TYPE_CHANGED) continue
                       val map = DataMapItem.fromDataItem(event.dataItem).dataMap
@@ -859,6 +861,7 @@ jobs:
               const val KEY_BG = "bg_pos"
               const val KEY_LIMIT = "sms_limit"
               const val KEY_DEL_PHONE = "delete_phone"
+              const val KEY_NOTIF = "notif_mode"
               const val SUPPORT_URL = "https://github.com/AlxT259/Messages#support-the-author"
               const val DEFAULT_BG = 0.0667f
 
@@ -901,10 +904,22 @@ jobs:
               fun hidden(c: Context): Set<String> =
                   HashSet(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet("hidden_ids", emptySet()) ?: emptySet())
 
-              fun hide(c: Context, id: Long) {
+              fun hide(c: Context, id: Long, date: Long) {
                   val h = HashSet(hidden(c))
-                  h.add(id.toString())
+                  h.add(id.toString() + ":" + date)
                   c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putStringSet("hidden_ids", h).apply()
+              }
+
+              fun notifMode(c: Context): String =
+                  c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_NOTIF, "own") ?: "own"
+
+              fun sendNotif(c: Context) {
+                  val mode = notifMode(c)
+                  Wearable.getNodeClient(c).connectedNodes.addOnSuccessListener { nodes ->
+                      if (nodes.isNotEmpty()) {
+                          Wearable.getMessageClient(c).sendMessage(nodes[0].id, "/notif", mode.toByteArray())
+                      }
+                  }
               }
 
               fun limit(c: Context): Int =
@@ -1239,6 +1254,9 @@ jobs:
                   "dots" to arrayOf("Точки", "Крапки", "Dots"),
                   "bg" to arrayOf("Цвет фона", "Колір фону", "Background color"),
                   "language" to arrayOf("Язык", "Мова", "Language"),
+                  "notif_title" to arrayOf("Уведомления", "Сповіщення", "Notifications"),
+                  "notif_own" to arrayOf("Vision SMS", "Vision SMS", "Vision SMS"),
+                  "notif_system" to arrayOf("Системные (с телефона)", "Системні (з телефона)", "System (from the phone)"),
                   "delete_title" to arrayOf("Удаление сообщений", "Видалення повідомлень", "Deleting messages"),
                   "delete_phone_opt" to arrayOf("Удалять и с телефона", "Видаляти й з телефона", "Also delete on the phone"),
                   "delete" to arrayOf("Удалить", "Видалити", "Delete"),
@@ -1481,6 +1499,8 @@ jobs:
               private lateinit var lim150: CheckBox
               private lateinit var lim200: CheckBox
               private lateinit var delPhone: CheckBox
+              private lateinit var notifOwn: CheckBox
+              private lateinit var notifSys: CheckBox
               private lateinit var langRu: CheckBox
               private lateinit var langUk: CheckBox
               private lateinit var langEn: CheckBox
@@ -1507,6 +1527,12 @@ jobs:
                   lim150 = option(limitCard, "150") { selectLimit(150) }
                   lim200 = option(limitCard, "200") { selectLimit(200) }
                   root.addView(Ui.wrap(this, limitCard))
+
+                  val notifCard = Ui.card(this)
+                  notifCard.addView(Ui.white(this, L.t(this, "notif_title"), true))
+                  notifOwn = option(notifCard, L.t(this, "notif_own")) { selectNotif("own") }
+                  notifSys = option(notifCard, L.t(this, "notif_system")) { selectNotif("system") }
+                  root.addView(Ui.wrap(this, notifCard))
 
                   val delCard = Ui.card(this)
                   delCard.addView(Ui.white(this, L.t(this, "delete_title"), true))
@@ -1622,6 +1648,12 @@ jobs:
                   refresh()
               }
 
+              private fun selectNotif(mode: String) {
+                  getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putString(Ui.KEY_NOTIF, mode).apply()
+                  Ui.sendNotif(this)
+                  refresh()
+              }
+
               private fun toggleDeletePhone() {
                   getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit()
                       .putBoolean(Ui.KEY_DEL_PHONE, !Ui.deleteOnPhone(this)).apply()
@@ -1644,6 +1676,8 @@ jobs:
                   ticks.isChecked = s == "ticks"
                   dots.isChecked = s == "dots"
                   delPhone.isChecked = Ui.deleteOnPhone(this)
+                  notifOwn.isChecked = Ui.notifMode(this) == "own"
+                  notifSys.isChecked = Ui.notifMode(this) == "system"
                   val n = Ui.limit(this)
                   lim50.isChecked = n == 50
                   lim100.isChecked = n == 100
@@ -1829,6 +1863,11 @@ jobs:
                       }
                       return
                   }
+                  if (event.path == "/notif") {
+                      val mode = String(event.data, Charsets.UTF_8).trim()
+                      getSharedPreferences("watch_sync", MODE_PRIVATE).edit().putBoolean("bridge", mode == "system").apply()
+                      return
+                  }
                   if (event.path == "/delete") {
                       val parts = String(event.data, Charsets.UTF_8).split("\n")
                       val id = parts.getOrNull(0)?.trim()?.toLongOrNull()
@@ -1957,6 +1996,10 @@ jobs:
                               android:scheme="wear"
                               android:host="*"
                               android:pathPrefix="/delete" />
+                          <data
+                              android:scheme="wear"
+                              android:host="*"
+                              android:pathPrefix="/notif" />
                       </intent-filter>
                   </service>
                   <service
@@ -1967,6 +2010,9 @@ jobs:
           edit("app/build.gradle.kts",
                "    implementation(libs.fossify.commons)\n",
                "    implementation(libs.fossify.commons)\n    implementation(\"com.google.android.gms:play-services-wearable:19.0.0\")\n")
+          edit("app/src/main/kotlin/org/fossify/messages/helpers/NotificationHelper.kt",
+               "            setAutoCancel(true)\n            setOnlyAlertOnce(alertOnlyOnce)\n",
+               "            setAutoCancel(true)\n            setLocalOnly(!context.getSharedPreferences(\"watch_sync\", Context.MODE_PRIVATE).getBoolean(\"bridge\", false))\n            setOnlyAlertOnce(alertOnlyOnce)\n")
           edit("app/src/main/kotlin/org/fossify/messages/App.kt",
                "        super.onCreate()\n",
                "        super.onCreate()\n        WatchSync.start(this)\n")
@@ -1985,7 +2031,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          V="${APP_VERSION//./_}"
           mkdir rel
-          cp app/build/outputs/apk/foss/debug/*.apk rel/VisionSMS-phone.apk
-          cp wear/build/outputs/apk/debug/*.apk rel/VisionSMS-watch.apk
-          gh release create "v${APP_VERSION}-b${{ github.run_number }}" rel/VisionSMS-phone.apk rel/VisionSMS-watch.apk --title "Vision SMS v${APP_VERSION} (build ${{ github.run_number }})" --notes "Install both APKs: VisionSMS-phone.apk on the phone, VisionSMS-watch.apk on the watch."
+          cp app/build/outputs/apk/foss/debug/*.apk "rel/VisionSMS-phone_v_${V}.apk"
+          cp wear/build/outputs/apk/debug/*.apk "rel/VisionSMS-watch_v_${V}.apk"
+          gh release create "v${APP_VERSION}-b${{ github.run_number }}" "rel/VisionSMS-phone_v_${V}.apk" "rel/VisionSMS-watch_v_${V}.apk" --title "Vision SMS v${APP_VERSION} (build ${{ github.run_number }})" --notes "Install both APKs: the phone one on the phone, the watch one on the watch."
