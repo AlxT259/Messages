@@ -1260,11 +1260,6 @@ jobs:
                       "\u2022 Прокручування обертанням коронки на всіх екранах.\n\u2022 Ім'я та фото контакта оновлюються на годиннику після зміни контакта на телефоні.",
                       "\u2022 Scrolling with the rotating crown on all screens.\n\u2022 Contact name and photo update on the watch after the contact changes on the phone."
                   ),
-                  "cl_1_0" to arrayOf(
-                      "\u2022 Чтение и отправка SMS с часов, ответ и новое сообщение.\n\u2022 Аватарки контактов.\n\u2022 Отчёты о доставке: галки или точки.\n\u2022 Настройки: цвет фона и язык (русский, украинский, английский).",
-                      "\u2022 Читання й надсилання SMS з годинника, відповідь і нове повідомлення.\n\u2022 Аватарки контактів.\n\u2022 Звіти про доставку: галочки або крапки.\n\u2022 Налаштування: колір фону й мова (російська, українська, англійська).",
-                      "\u2022 Read and send SMS from the watch, reply and new message.\n\u2022 Contact avatars.\n\u2022 Delivery reports: ticks or dots.\n\u2022 Settings: background color and language (Russian, Ukrainian, English)."
-                  ),
                   "support" to arrayOf("Поддержать автора", "Підтримати автора", "Support the author"),
                   "support_hint" to arrayOf("(откроется на телефоне)", "(відкриється на телефоні)", "(opens on the phone)"),
                   "to" to arrayOf("Кому", "Кому", "To"),
@@ -1437,7 +1432,7 @@ jobs:
                   head.addView(title)
                   root.addView(Ui.wrap(this, head))
 
-                  val versions = listOf("1.3", "1.2", "1.1", "1.0")
+                  val versions = listOf("1.3", "1.2", "1.1")
                   for (v in versions) {
                       val card = Ui.card(this)
                       card.addView(Ui.white(this, "v." + v, true))
@@ -1954,6 +1949,14 @@ jobs:
                               android:scheme="wear"
                               android:host="*"
                               android:pathPrefix="/send" />
+                          <data
+                              android:scheme="wear"
+                              android:host="*"
+                              android:pathPrefix="/limit" />
+                          <data
+                              android:scheme="wear"
+                              android:host="*"
+                              android:pathPrefix="/delete" />
                       </intent-filter>
                   </service>
                   <service
