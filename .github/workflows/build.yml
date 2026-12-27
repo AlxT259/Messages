@@ -310,7 +310,7 @@ jobs:
                   list.setBackgroundColor(Ui.bg(this))
                   Ui.sendLimit(this)
                   Ui.sendNotif(this)
-                  Ui.checkUpdate(this) { render() }
+                  Ui.checkUpdate(this, false) { render() }
                   Wearable.getDataClient(this).addListener(this)
                   reload()
               }
@@ -905,23 +905,33 @@ jobs:
               }
 
               const val KEY_UPDATE_CHECK = "update_check"
-              const val KEY_UPDATE_FOUND = "update_found"
+              const val KEY_UPDATE_LATEST = "update_latest"
               const val KEY_UPDATE_TS = "update_ts"
               const val RELEASES_URL = "https://github.com/AlxT259/Messages/releases"
 
               fun updateCheckEnabled(c: Context): Boolean =
                   c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_UPDATE_CHECK, true)
 
-              fun updateAvailable(c: Context): Boolean =
-                  updateCheckEnabled(c) &&
-                      c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_UPDATE_FOUND, false)
+              private fun installedBuild(c: Context): Long {
+                  return try {
+                      c.packageManager.getPackageInfo(c.packageName, 0).longVersionCode
+                  } catch (_: Exception) {
+                      0L
+                  }
+              }
 
-              fun checkUpdate(c: Context, onDone: () -> Unit) {
-                  if (!updateCheckEnabled(c)) return
+              fun updateAvailable(c: Context): Boolean =
+                  c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_UPDATE_LATEST, 0L) > installedBuild(c)
+
+              fun checkUpdate(c: Context, force: Boolean, onDone: (Int) -> Unit) {
                   val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                  if (System.currentTimeMillis() - p.getLong(KEY_UPDATE_TS, 0L) < 6L * 3600L * 1000L) return
+                  if (!force) {
+                      if (!updateCheckEnabled(c)) return
+                      if (System.currentTimeMillis() - p.getLong(KEY_UPDATE_TS, 0L) < 6L * 3600L * 1000L) return
+                  }
                   val app = c.applicationContext
                   Thread {
+                      var result = -1
                       try {
                           val conn = URL("https://api.github.com/repos/AlxT259/Messages/releases/latest")
                               .openConnection() as HttpURLConnection
@@ -934,17 +944,18 @@ jobs:
                               val tag = Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1) ?: ""
                               val build = Regex("-b(\\d+)$").find(tag)?.groupValues?.get(1)?.toLongOrNull()
                               if (build != null) {
-                                  val installed = app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode
                                   p.edit()
-                                      .putBoolean(KEY_UPDATE_FOUND, build > installed)
+                                      .putLong(KEY_UPDATE_LATEST, build)
                                       .putLong(KEY_UPDATE_TS, System.currentTimeMillis())
                                       .apply()
+                                  result = if (build > installedBuild(app)) 1 else 0
                               }
                           }
                           conn.disconnect()
                       } catch (_: Exception) {
                       }
-                      Handler(Looper.getMainLooper()).post { onDone() }
+                      val r = result
+                      Handler(Looper.getMainLooper()).post { onDone(r) }
                   }.start()
               }
 
@@ -1310,6 +1321,10 @@ jobs:
                   "language" to arrayOf("Язык", "Мова", "Language"),
                   "update_title" to arrayOf("Есть обновление!", "Є оновлення!", "Update available!"),
                   "update_ask" to arrayOf("Перейти к обновлению?", "Перейти до оновлення?", "Go to the update?"),
+                  "update_check_btn" to arrayOf("Проверить обновления", "Перевірити оновлення", "Check for updates"),
+                  "update_checking" to arrayOf("Проверяем...", "Перевіряємо...", "Checking..."),
+                  "update_none" to arrayOf("Обновлений нет", "Оновлень немає", "No updates"),
+                  "update_fail" to arrayOf("Не удалось проверить", "Не вдалося перевірити", "Check failed"),
                   "update_check_title" to arrayOf("Обновления", "Оновлення", "Updates"),
                   "update_check_opt" to arrayOf("Проверять обновления", "Перевіряти оновлення", "Check for updates"),
                   "notif_title" to arrayOf("Уведомления", "Сповіщення", "Notifications"),
@@ -1322,9 +1337,9 @@ jobs:
                   "version" to arrayOf("Версия", "Версія", "Version"),
                   "changelog" to arrayOf("Список изменений", "Список змін", "Changelog"),
                   "cl_1_4" to arrayOf(
-                      "\u2022 Проверка обновлений: когда выходит новая версия, на кнопке версии появляется жёлтый восклицательный знак, а в списке изменений кнопка перехода к обновлению. Отключается в настройках.\n\u2022 В настройках можно выбрать вид уведомлений: Vision SMS или системные с телефона.\n\u2022 Исправлено: новые сообщения могли не появляться в чате после удаления прежних.",
-                      "\u2022 Перевірка оновлень: коли виходить нова версія, на кнопці версії з'являється жовтий знак оклику, а в списку змін кнопка переходу до оновлення. Вимикається в налаштуваннях.\n\u2022 У налаштуваннях можна вибрати вигляд сповіщень: Vision SMS або системні з телефона.\n\u2022 Виправлено: нові повідомлення могли не з'являтися в чаті після видалення попередніх.",
-                      "\u2022 Update check: when a new version is out, the version button shows a yellow exclamation mark and the changelog gets an update button. Can be turned off in settings.\n\u2022 Settings let you choose the notification style: Vision SMS or system ones from the phone.\n\u2022 Fixed: new messages could fail to appear in the chat after deleting earlier ones."
+                      "\u2022 Проверка обновлений: когда выходит новая версия, на кнопке версии появляется жёлтый восклицательный знак, а в списке изменений кнопка перехода к обновлению. Проверить вручную можно кнопкой в списке изменений, автоматическую проверку можно отключить в настройках.\n\u2022 В настройках можно выбрать вид уведомлений: Vision SMS или системные с телефона.\n\u2022 Исправлено: новые сообщения могли не появляться в чате после удаления прежних.",
+                      "\u2022 Перевірка оновлень: коли виходить нова версія, на кнопці версії з'являється жовтий знак оклику, а в списку змін кнопка переходу до оновлення. Перевірити вручну можна кнопкою в списку змін, автоматичну перевірку можна вимкнути в налаштуваннях.\n\u2022 У налаштуваннях можна вибрати вигляд сповіщень: Vision SMS або системні з телефона.\n\u2022 Виправлено: нові повідомлення могли не з'являтися в чаті після видалення попередніх.",
+                      "\u2022 Update check: when a new version is out, the version button shows a yellow exclamation mark and the changelog gets an update button. You can check manually with the button in the changelog, and turn the automatic check off in settings.\n\u2022 Settings let you choose the notification style: Vision SMS or system ones from the phone.\n\u2022 Fixed: new messages could fail to appear in the chat after deleting earlier ones."
                   ),
                   "cl_1_3" to arrayOf(
                       "\u2022 Удаление сообщений: удерживайте сообщение и выберите «Удалить».\n\u2022 В настройках можно включить удаление и с телефона.",
@@ -1511,29 +1526,60 @@ jobs:
                   val root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
 
-                  if (Ui.updateAvailable(this)) {
-                      val upd = Ui.card(this)
-                      val l1 = Ui.white(this, L.t(this, "update_title"), true)
-                      l1.gravity = Gravity.CENTER_HORIZONTAL
-                      val l2 = Ui.white(this, L.t(this, "update_ask"), false)
-                      l2.gravity = Gravity.CENTER_HORIZONTAL
-                      l2.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL))
-                      upd.addView(l1)
-                      upd.addView(l2)
-                      upd.setOnClickListener {
+                  val upd = Ui.card(this)
+                  val l1 = Ui.white(this, "", true)
+                  l1.gravity = Gravity.CENTER_HORIZONTAL
+                  val l2 = Ui.white(this, "", false)
+                  l2.gravity = Gravity.CENTER_HORIZONTAL
+                  l2.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL))
+                  upd.addView(l1)
+                  upd.addView(l2)
+                  var busy = false
+
+                  fun idle() {
+                      if (Ui.updateAvailable(this)) {
+                          l1.text = L.t(this, "update_title")
+                          l2.text = L.t(this, "update_ask")
+                          l2.visibility = View.VISIBLE
+                      } else {
+                          l1.text = L.t(this, "update_check_btn")
+                          l2.visibility = View.GONE
+                      }
+                  }
+                  idle()
+
+                  upd.setOnClickListener {
+                      if (busy) return@setOnClickListener
+                      busy = true
+                      if (Ui.updateAvailable(this)) {
                           l1.text = L.t(this, "support_hint")
                           l2.visibility = View.GONE
                           l1.postDelayed({
-                              l1.text = L.t(this, "update_title")
-                              l2.visibility = View.VISIBLE
+                              busy = false
+                              idle()
                           }, 3000)
                           val intent = Intent(Intent.ACTION_VIEW)
                               .addCategory(Intent.CATEGORY_BROWSABLE)
                               .setData(Uri.parse(Ui.RELEASES_URL))
                           RemoteActivityHelper(this).startRemoteActivity(intent)
+                      } else {
+                          l1.text = L.t(this, "update_checking")
+                          l2.visibility = View.GONE
+                          Ui.checkUpdate(this, true) { r ->
+                              if (r == 1) {
+                                  busy = false
+                                  idle()
+                              } else {
+                                  l1.text = L.t(this, if (r == 0) "update_none" else "update_fail")
+                                  l1.postDelayed({
+                                      busy = false
+                                      idle()
+                                  }, 3000)
+                              }
+                          }
                       }
-                      root.addView(Ui.wrap(this, upd))
                   }
+                  root.addView(Ui.wrap(this, upd))
 
                   val head = Ui.card(this)
                   val title = Ui.white(this, L.t(this, "changelog"), true)
