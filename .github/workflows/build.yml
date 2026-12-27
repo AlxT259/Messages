@@ -9,7 +9,7 @@ on:
 permissions:
   contents: write
 env:
-  APP_VERSION: "1.3"
+  APP_VERSION: "1.4"
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -47,7 +47,7 @@ jobs:
                   minSdk = 30
                   targetSdk = 33
                   versionCode = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
-                  versionName = System.getenv("APP_VERSION") ?: "1.3"
+                  versionName = System.getenv("APP_VERSION") ?: "1.4"
               }
 
               buildTypes {
@@ -75,6 +75,7 @@ jobs:
               <uses-feature android:name="android.hardware.type.watch" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission android:name="android.permission.READ_CONTACTS" />
+              <uses-permission android:name="android.permission.INTERNET" />
               <application
                   android:icon="@mipmap/ic_launcher"
                   android:roundIcon="@mipmap/ic_launcher"
@@ -309,6 +310,7 @@ jobs:
                   list.setBackgroundColor(Ui.bg(this))
                   Ui.sendLimit(this)
                   Ui.sendNotif(this)
+                  Ui.checkUpdate(this) { render() }
                   Wearable.getDataClient(this).addListener(this)
                   reload()
               }
@@ -767,6 +769,8 @@ jobs:
           import android.graphics.Path
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
+          import android.os.Handler
+          import android.os.Looper
           import android.text.TextUtils
           import android.view.Gravity
           import android.view.InputDevice
@@ -780,6 +784,8 @@ jobs:
           import android.widget.ListView
           import android.widget.TextView
           import com.google.android.gms.wearable.Wearable
+          import java.net.HttpURLConnection
+          import java.net.URL
 
           class GearView(c: Context) : View(c) {
               private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -896,6 +902,50 @@ jobs:
                       return true
                   }
                   return false
+              }
+
+              const val KEY_UPDATE_CHECK = "update_check"
+              const val KEY_UPDATE_FOUND = "update_found"
+              const val KEY_UPDATE_TS = "update_ts"
+              const val RELEASES_URL = "https://github.com/AlxT259/Messages/releases"
+
+              fun updateCheckEnabled(c: Context): Boolean =
+                  c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_UPDATE_CHECK, true)
+
+              fun updateAvailable(c: Context): Boolean =
+                  updateCheckEnabled(c) &&
+                      c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_UPDATE_FOUND, false)
+
+              fun checkUpdate(c: Context, onDone: () -> Unit) {
+                  if (!updateCheckEnabled(c)) return
+                  val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                  if (System.currentTimeMillis() - p.getLong(KEY_UPDATE_TS, 0L) < 6L * 3600L * 1000L) return
+                  val app = c.applicationContext
+                  Thread {
+                      try {
+                          val conn = URL("https://api.github.com/repos/AlxT259/Messages/releases/latest")
+                              .openConnection() as HttpURLConnection
+                          conn.connectTimeout = 8000
+                          conn.readTimeout = 8000
+                          conn.setRequestProperty("User-Agent", "VisionSMS")
+                          conn.setRequestProperty("Accept", "application/vnd.github+json")
+                          if (conn.responseCode == 200) {
+                              val body = conn.inputStream.bufferedReader().use { it.readText() }
+                              val tag = Regex("\"tag_name\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1) ?: ""
+                              val build = Regex("-b(\\d+)$").find(tag)?.groupValues?.get(1)?.toLongOrNull()
+                              if (build != null) {
+                                  val installed = app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode
+                                  p.edit()
+                                      .putBoolean(KEY_UPDATE_FOUND, build > installed)
+                                      .putLong(KEY_UPDATE_TS, System.currentTimeMillis())
+                                      .apply()
+                              }
+                          }
+                          conn.disconnect()
+                      } catch (_: Exception) {
+                      }
+                      Handler(Looper.getMainLooper()).post { onDone() }
+                  }.start()
               }
 
               fun deleteOnPhone(c: Context): Boolean =
@@ -1064,9 +1114,13 @@ jobs:
                   lp.topMargin = plusSize - gearSize
                   gear.translationX = -dp(c, 50).toFloat()
                   outer.addView(gear, lp)
-                  val ver = white(c, versionLabel(c), false)
+                  val upd = updateAvailable(c)
+                  val ver = white(c, if (upd) "!" else versionLabel(c), upd)
                   ver.gravity = Gravity.CENTER
-                  ver.textSize = 10f
+                  ver.textSize = if (upd) 20f else 10f
+                  if (upd) {
+                      ver.setTextColor(Color.rgb(255, 214, 0))
+                  }
                   ver.background = oval()
                   ver.setOnClickListener { c.startActivity(Intent(c, ChangelogActivity::class.java)) }
                   val vlp = FrameLayout.LayoutParams(gearSize, gearSize, Gravity.CENTER_HORIZONTAL)
@@ -1254,6 +1308,10 @@ jobs:
                   "dots" to arrayOf("Точки", "Крапки", "Dots"),
                   "bg" to arrayOf("Цвет фона", "Колір фону", "Background color"),
                   "language" to arrayOf("Язык", "Мова", "Language"),
+                  "update_title" to arrayOf("Есть обновление!", "Є оновлення!", "Update available!"),
+                  "update_ask" to arrayOf("Перейти к обновлению?", "Перейти до оновлення?", "Go to the update?"),
+                  "update_check_title" to arrayOf("Обновления", "Оновлення", "Updates"),
+                  "update_check_opt" to arrayOf("Проверять обновления", "Перевіряти оновлення", "Check for updates"),
                   "notif_title" to arrayOf("Уведомления", "Сповіщення", "Notifications"),
                   "notif_own" to arrayOf("Vision SMS", "Vision SMS", "Vision SMS"),
                   "notif_system" to arrayOf("Системные (с телефона)", "Системні (з телефона)", "System (from the phone)"),
@@ -1263,6 +1321,11 @@ jobs:
                   "limit_title" to arrayOf("Количество принимаемых SMS", "Кількість SMS, що приймаються", "Number of SMS received"),
                   "version" to arrayOf("Версия", "Версія", "Version"),
                   "changelog" to arrayOf("Список изменений", "Список змін", "Changelog"),
+                  "cl_1_4" to arrayOf(
+                      "\u2022 Проверка обновлений: когда выходит новая версия, на кнопке версии появляется жёлтый восклицательный знак, а в списке изменений кнопка перехода к обновлению. Отключается в настройках.\n\u2022 В настройках можно выбрать вид уведомлений: Vision SMS или системные с телефона.\n\u2022 Исправлено: новые сообщения могли не появляться в чате после удаления прежних.",
+                      "\u2022 Перевірка оновлень: коли виходить нова версія, на кнопці версії з'являється жовтий знак оклику, а в списку змін кнопка переходу до оновлення. Вимикається в налаштуваннях.\n\u2022 У налаштуваннях можна вибрати вигляд сповіщень: Vision SMS або системні з телефона.\n\u2022 Виправлено: нові повідомлення могли не з'являтися в чаті після видалення попередніх.",
+                      "\u2022 Update check: when a new version is out, the version button shows a yellow exclamation mark and the changelog gets an update button. Can be turned off in settings.\n\u2022 Settings let you choose the notification style: Vision SMS or system ones from the phone.\n\u2022 Fixed: new messages could fail to appear in the chat after deleting earlier ones."
+                  ),
                   "cl_1_3" to arrayOf(
                       "\u2022 Удаление сообщений: удерживайте сообщение и выберите «Удалить».\n\u2022 В настройках можно включить удаление и с телефона.",
                       "\u2022 Видалення повідомлень: утримуйте повідомлення й виберіть «Видалити».\n\u2022 У налаштуваннях можна ввімкнути видалення й з телефона.",
@@ -1425,12 +1488,16 @@ jobs:
           package org.fossify.messages.wear
 
           import android.app.Activity
+          import android.content.Intent
           import android.graphics.Typeface
+          import android.net.Uri
           import android.os.Bundle
           import android.view.Gravity
           import android.view.MotionEvent
+          import android.view.View
           import android.widget.LinearLayout
           import android.widget.ScrollView
+          import androidx.wear.remote.interactions.RemoteActivityHelper
 
           class ChangelogActivity : Activity() {
               private lateinit var scroll: ScrollView
@@ -1444,13 +1511,37 @@ jobs:
                   val root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
 
+                  if (Ui.updateAvailable(this)) {
+                      val upd = Ui.card(this)
+                      val l1 = Ui.white(this, L.t(this, "update_title"), true)
+                      l1.gravity = Gravity.CENTER_HORIZONTAL
+                      val l2 = Ui.white(this, L.t(this, "update_ask"), false)
+                      l2.gravity = Gravity.CENTER_HORIZONTAL
+                      l2.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL))
+                      upd.addView(l1)
+                      upd.addView(l2)
+                      upd.setOnClickListener {
+                          l1.text = L.t(this, "support_hint")
+                          l2.visibility = View.GONE
+                          l1.postDelayed({
+                              l1.text = L.t(this, "update_title")
+                              l2.visibility = View.VISIBLE
+                          }, 3000)
+                          val intent = Intent(Intent.ACTION_VIEW)
+                              .addCategory(Intent.CATEGORY_BROWSABLE)
+                              .setData(Uri.parse(Ui.RELEASES_URL))
+                          RemoteActivityHelper(this).startRemoteActivity(intent)
+                      }
+                      root.addView(Ui.wrap(this, upd))
+                  }
+
                   val head = Ui.card(this)
                   val title = Ui.white(this, L.t(this, "changelog"), true)
                   title.gravity = Gravity.CENTER_HORIZONTAL
                   head.addView(title)
                   root.addView(Ui.wrap(this, head))
 
-                  val versions = listOf("1.3", "1.2", "1.1")
+                  val versions = listOf("1.4", "1.3", "1.2", "1.1")
                   for (v in versions) {
                       val card = Ui.card(this)
                       card.addView(Ui.white(this, "v." + v, true))
@@ -1499,6 +1590,7 @@ jobs:
               private lateinit var lim150: CheckBox
               private lateinit var lim200: CheckBox
               private lateinit var delPhone: CheckBox
+              private lateinit var updCheck: CheckBox
               private lateinit var notifOwn: CheckBox
               private lateinit var notifSys: CheckBox
               private lateinit var langRu: CheckBox
@@ -1556,6 +1648,11 @@ jobs:
                   langUk = option(langCard, "Українська") { selectLang("uk") }
                   langEn = option(langCard, "English") { selectLang("en") }
                   root.addView(Ui.wrap(this, langCard))
+
+                  val updCard = Ui.card(this)
+                  updCard.addView(Ui.white(this, L.t(this, "update_check_title"), true))
+                  updCheck = option(updCard, L.t(this, "update_check_opt")) { toggleUpdateCheck() }
+                  root.addView(Ui.wrap(this, updCard))
 
                   val supportCard = Ui.card(this)
                   val st = Ui.white(this, L.t(this, "support"), true)
@@ -1654,6 +1751,12 @@ jobs:
                   refresh()
               }
 
+              private fun toggleUpdateCheck() {
+                  getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit()
+                      .putBoolean(Ui.KEY_UPDATE_CHECK, !Ui.updateCheckEnabled(this)).apply()
+                  refresh()
+              }
+
               private fun toggleDeletePhone() {
                   getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit()
                       .putBoolean(Ui.KEY_DEL_PHONE, !Ui.deleteOnPhone(this)).apply()
@@ -1676,6 +1779,7 @@ jobs:
                   ticks.isChecked = s == "ticks"
                   dots.isChecked = s == "dots"
                   delPhone.isChecked = Ui.deleteOnPhone(this)
+                  updCheck.isChecked = Ui.updateCheckEnabled(this)
                   notifOwn.isChecked = Ui.notifMode(this) == "own"
                   notifSys.isChecked = Ui.notifMode(this) == "system"
                   val n = Ui.limit(this)
