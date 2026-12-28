@@ -1769,6 +1769,7 @@ jobs:
           import android.os.Looper
           import android.os.VibrationEffect
           import android.os.Vibrator
+          import android.widget.Toast
 
           object SoundFx {
               private const val RATE = 22050
@@ -1780,7 +1781,7 @@ jobs:
                       else -> 1.587
                   }
                   val f = 600.0 * pitch * mult
-                  val ms = if (kind == "pop") 90 else 35
+                  val ms = if (kind == "pop") 140 else 60
                   val n = RATE * ms / 1000
                   val out = ShortArray(n)
                   var phase = 0.0
@@ -1788,15 +1789,21 @@ jobs:
                   for (i in 0 until n) {
                       val t = i.toDouble() / n
                       val attack = if (i < 20) i / 20.0 else 1.0
-                      val env = Math.exp(-6.0 * t) * attack
+                      val env = Math.exp(-5.0 * t) * attack
                       val freq = if (kind == "pop") f * (1.0 + 1.6 * t) else f * 2.0
                       phase += 2.0 * Math.PI * freq / RATE
                       val noise = if (kind == "click") (rnd.nextDouble() * 2.0 - 1.0) * 0.5 else 0.0
                       val tone = Math.sin(phase) * (if (kind == "click") 0.6 else 1.0)
-                      val v = (tone + noise) * env * 0.6
+                      val v = (tone + noise) * env * 0.9
                       out[i] = (v * Short.MAX_VALUE).toInt().coerceIn(-32768, 32767).toShort()
                   }
                   return out
+              }
+
+              private fun fail(c: Context, msg: String) {
+                  Handler(Looper.getMainLooper()).post {
+                      Toast.makeText(c, "Sound: " + msg, Toast.LENGTH_LONG).show()
+                  }
               }
 
               fun play(c: Context, stage: Int) {
@@ -1808,7 +1815,7 @@ jobs:
                               val track = AudioTrack.Builder()
                                   .setAudioAttributes(
                                       AudioAttributes.Builder()
-                                          .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                          .setUsage(AudioAttributes.USAGE_MEDIA)
                                           .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                                           .build()
                                   )
@@ -1822,18 +1829,27 @@ jobs:
                                   .setBufferSizeInBytes(data.size * 2)
                                   .setTransferMode(AudioTrack.MODE_STATIC)
                                   .build()
+                              if (track.state != AudioTrack.STATE_INITIALIZED) {
+                                  fail(c, "audio not initialized")
+                              }
                               track.write(data, 0, data.size)
                               track.play()
-                              Thread.sleep(data.size * 1000L / RATE + 80L)
+                              Thread.sleep(data.size * 1000L / RATE + 120L)
                               track.release()
-                          } catch (_: Exception) {
+                          } catch (e: Exception) {
+                              fail(c, e.toString())
                           }
                       }.start()
                   }
                   if (Ui.vibrateOn(c)) {
                       try {
                           val v = c.getSystemService(Vibrator::class.java)
-                          v?.vibrate(VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE))
+                          val effect = try {
+                              VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                          } catch (_: Exception) {
+                              VibrationEffect.createOneShot(20, 255)
+                          }
+                          v?.vibrate(effect)
                       } catch (_: Exception) {
                       }
                   }
