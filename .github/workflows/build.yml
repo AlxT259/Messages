@@ -1770,9 +1770,11 @@ jobs:
           import android.os.VibrationEffect
           import android.os.Vibrator
           import android.widget.Toast
+          import java.util.concurrent.Executors
 
           object SoundFx {
               private const val RATE = 22050
+              private val exec = Executors.newSingleThreadExecutor()
 
               private fun buffer(kind: String, stage: Int, pitch: Float): ShortArray {
                   val mult = when (stage) {
@@ -1806,11 +1808,29 @@ jobs:
                   }
               }
 
-              fun play(c: Context, stage: Int) {
-                  val kind = Ui.soundKind(c)
-                  if (kind != "off") {
-                      val data = buffer(kind, stage, Ui.pitch(c))
-                      Thread {
+              fun vibrateOnce(c: Context) {
+                  try {
+                      val v = c.getSystemService(Vibrator::class.java)
+                      val effect = try {
+                          VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                      } catch (_: Exception) {
+                          VibrationEffect.createOneShot(20, 255)
+                      }
+                      v?.vibrate(effect)
+                  } catch (_: Exception) {
+                  }
+              }
+
+              fun play(c: Context, stage: Int, withVibration: Boolean = true) {
+                  val app = c.applicationContext
+                  val kind = Ui.soundKind(app)
+                  val vib = withVibration && Ui.vibrateOn(app)
+                  val data = if (kind != "off") buffer(kind, stage, Ui.pitch(app)) else null
+                  exec.execute {
+                      if (vib) {
+                          vibrateOnce(app)
+                      }
+                      if (data != null) {
                           try {
                               val track = AudioTrack.Builder()
                                   .setAudioAttributes(
@@ -1831,35 +1851,26 @@ jobs:
                                   .build()
                               track.write(data, 0, data.size)
                               if (track.state != AudioTrack.STATE_INITIALIZED) {
-                                  fail(c, "audio not initialized")
+                                  fail(app, "audio not initialized")
                               }
                               track.play()
                               Thread.sleep(data.size * 1000L / RATE + 120L)
                               track.release()
                           } catch (e: Exception) {
-                              fail(c, e.toString())
+                              fail(app, e.toString())
                           }
-                      }.start()
-                  }
-                  if (Ui.vibrateOn(c)) {
+                      }
                       try {
-                          val v = c.getSystemService(Vibrator::class.java)
-                          val effect = try {
-                              VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
-                          } catch (_: Exception) {
-                              VibrationEffect.createOneShot(20, 255)
-                          }
-                          v?.vibrate(effect)
+                          Thread.sleep(90L)
                       } catch (_: Exception) {
                       }
                   }
               }
 
               fun test(c: Context) {
-                  val h = Handler(Looper.getMainLooper())
-                  play(c, 1)
-                  h.postDelayed({ play(c, 2) }, 300)
-                  h.postDelayed({ play(c, 3) }, 600)
+                  play(c, 1, false)
+                  play(c, 2, false)
+                  play(c, 3, false)
               }
           }
           EOF
@@ -2085,12 +2096,16 @@ jobs:
               private fun selectSound(kind: String) {
                   getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putString(Ui.KEY_SOUND, kind).apply()
                   refresh()
+                  SoundFx.test(this)
               }
 
               private fun toggleVibrate() {
-                  getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit()
-                      .putBoolean(Ui.KEY_VIBRATE, !Ui.vibrateOn(this)).apply()
+                  val on = !Ui.vibrateOn(this)
+                  getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putBoolean(Ui.KEY_VIBRATE, on).apply()
                   refresh()
+                  if (on) {
+                      SoundFx.vibrateOnce(this)
+                  }
               }
 
               private fun selectTheme(name: String) {
