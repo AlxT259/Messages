@@ -9,7 +9,7 @@ on:
 permissions:
   contents: write
 env:
-  APP_VERSION: "1.5"
+  APP_VERSION: "1.6"
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -47,7 +47,7 @@ jobs:
                   minSdk = 30
                   targetSdk = 33
                   versionCode = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
-                  versionName = System.getenv("APP_VERSION") ?: "1.5"
+                  versionName = System.getenv("APP_VERSION") ?: "1.6"
               }
 
               buildTypes {
@@ -76,6 +76,7 @@ jobs:
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission android:name="android.permission.READ_CONTACTS" />
               <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.VIBRATE" />
               <application
                   android:icon="@mipmap/ic_launcher"
                   android:roundIcon="@mipmap/ic_launcher"
@@ -143,6 +144,9 @@ jobs:
           import android.widget.LinearLayout
           import android.widget.ListView
           import android.widget.Toast
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
           import com.google.android.gms.wearable.DataClient
           import com.google.android.gms.wearable.DataEventBuffer
           import com.google.android.gms.wearable.DataMapItem
@@ -190,6 +194,8 @@ jobs:
               private val all = ArrayList<Msg>()
               private val photos = HashMap<String, Bitmap>()
               private var openKey: String? = null
+              private val stages = HashMap<Long, Int>()
+              private var stagesInit = false
               private var pendingAddr: String? = null
               private var pendingName: String? = null
               private var pendingUntil = 0L
@@ -209,6 +215,10 @@ jobs:
                   override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
                       val row = rows[position]
                       val ctx = this@MainActivity
+                      if (row.action == "time") {
+                          val shift0 = (ctx.resources.displayMetrics.widthPixels * 0.1f).toInt()
+                          return Ui.timeLabel(ctx, row.text, row.dir, shift0)
+                      }
                       if (row.action == "top") {
                           return Ui.topRow(
                               ctx,
@@ -390,6 +400,7 @@ jobs:
                       val chatName = msgs.lastOrNull()?.name ?: ""
                       val rows = ArrayList<Row>()
                       for (m in msgs) {
+                          rows.add(Row("", fmtTime(m.date), null, "time", 0, if (m.outgoing) 2 else 1))
                           rows.add(
                               Row(
                                   if (m.outgoing) L.t(this, "you") else chatName,
@@ -439,9 +450,32 @@ jobs:
                           all.clear()
                           val hidden = Ui.hidden(this)
                           all.addAll(fresh.filter { !hidden.contains(it.id.toString() + ":" + it.date) }.sortedByDescending { it.date }.take(Ui.limit(this)))
+                          if (stagesInit) {
+                              var top = 0
+                              val now = System.currentTimeMillis()
+                              for (m in all) {
+                                  if (!m.outgoing) continue
+                                  val prev = stages[m.id]
+                                  if (m.stage > (prev ?: 0) && now - m.date < 120000L && m.stage > top) {
+                                      top = m.stage
+                                  }
+                              }
+                              if (top > 0) {
+                                  SoundFx.play(this, top)
+                              }
+                          }
+                          for (m in all) {
+                              if (m.outgoing) {
+                                  stages[m.id] = m.stage
+                              }
+                          }
+                          stagesInit = true
                           loadAvatars()
                       }
               }
+
+              private fun fmtTime(date: Long): String =
+                  SimpleDateFormat("d MMM, HH:mm", Locale(L.lang(this))).format(Date(date))
 
               private fun showActions(id: Long) {
                   val m = all.firstOrNull { it.id == id } ?: return
@@ -455,6 +489,14 @@ jobs:
                       dlg.dismiss()
                       deleteMessage(m)
                   }
+                  val fwd = Ui.pill(this, L.t(this, "forward"))
+                  fwd.setOnClickListener {
+                      dlg.dismiss()
+                      val intent = Intent(this, ComposeActivity::class.java)
+                      intent.putExtra("text", m.body)
+                      startActivityForResult(intent, 7)
+                  }
+                  col.addView(fwd)
                   col.addView(del)
                   dlg.setContentView(col)
                   dlg.setCanceledOnTouchOutside(true)
@@ -869,6 +911,45 @@ jobs:
               const val KEY_DEL_PHONE = "delete_phone"
               const val KEY_NOTIF = "notif_mode"
               const val KEY_THEME = "theme"
+              const val KEY_SOUND = "sound_kind"
+              const val KEY_VIBRATE = "vibrate"
+              const val KEY_PITCH = "pitch_pos"
+
+              fun soundKind(c: Context): String =
+                  c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SOUND, "off") ?: "off"
+
+              fun vibrateOn(c: Context): Boolean =
+                  c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_VIBRATE, false)
+
+              fun pitchPos(c: Context): Float =
+                  c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat(KEY_PITCH, 0.3333f)
+
+              fun pitch(c: Context): Float = 0.5f + 1.5f * pitchPos(c)
+
+              fun bgTextColor(c: Context): Int {
+                  val b = bg(c)
+                  val lum = (0.299 * Color.red(b) + 0.587 * Color.green(b) + 0.114 * Color.blue(b)) / 255.0
+                  return if (lum > 0.6) Color.BLACK else Color.WHITE
+              }
+
+              fun timeLabel(c: Context, text: String, dir: Int, shift: Int): View {
+                  val t = TextView(c)
+                  t.text = text
+                  t.textSize = 11f
+                  t.setTextColor(bgTextColor(c))
+                  t.gravity = if (dir == 2) Gravity.END else Gravity.START
+                  val outer = FrameLayout(c)
+                  val side = dp(c, 18) + dp(c, 12)
+                  outer.setPadding(side + (if (dir == 2) shift else 0), dp(c, 6), side + (if (dir == 1) shift else 0), 0)
+                  outer.addView(
+                      t,
+                      FrameLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          ViewGroup.LayoutParams.WRAP_CONTENT
+                      )
+                  )
+                  return outer
+              }
 
               fun theme(c: Context): String =
                   c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_THEME, "black") ?: "black"
@@ -1218,6 +1299,10 @@ jobs:
                   val textCard = Ui.card(this)
                   textCard.addView(Ui.white(this, L.t(this, "message"), true))
                   body = Ui.edit(this, L.t(this, "hint_text"))
+                  val pre = intent.getStringExtra("text")
+                  if (pre != null) {
+                      body.setText(pre)
+                  }
                   body.inputType = android.text.InputType.TYPE_CLASS_TEXT or
                       android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
                   textCard.addView(body)
@@ -1333,6 +1418,15 @@ jobs:
                   "dots" to arrayOf("Точки", "Крапки", "Dots"),
                   "bg" to arrayOf("Цвет фона", "Колір фону", "Background color"),
                   "language" to arrayOf("Язык", "Мова", "Language"),
+                  "forward" to arrayOf("Переслать", "Переслати", "Forward"),
+                  "sound_title" to arrayOf("Звуки отправки", "Звуки надсилання", "Send sounds"),
+                  "sound_off" to arrayOf("Выключены", "Вимкнені", "Off"),
+                  "sound_click" to arrayOf("Щелчки", "Клацання", "Clicks"),
+                  "sound_pop" to arrayOf("Пузыри", "Бульбашки", "Bubbles"),
+                  "sound_vibrate" to arrayOf("Вибрация", "Вібрація", "Vibration"),
+                  "pitch_title" to arrayOf("Высота тона", "Висота тону", "Pitch"),
+                  "hz" to arrayOf("Гц", "Гц", "Hz"),
+                  "sound_test" to arrayOf("Проверить звук", "Перевірити звук", "Test sound"),
                   "theme_title" to arrayOf("Тема", "Тема", "Theme"),
                   "theme_black" to arrayOf("Чёрная", "Чорна", "Black"),
                   "theme_light" to arrayOf("Светлая", "Світла", "Light"),
@@ -1355,6 +1449,11 @@ jobs:
                   "limit_title" to arrayOf("Количество принимаемых SMS", "Кількість SMS, що приймаються", "Number of SMS received"),
                   "version" to arrayOf("Версия", "Версія", "Version"),
                   "changelog" to arrayOf("Список изменений", "Список змін", "Changelog"),
+                  "cl_1_6" to arrayOf(
+                      "\u2022 Над каждым сообщением показываются дата и время.\n\u2022 В меню сообщения новый пункт «Переслать»: текст копируется на страницу нового сообщения.\n\u2022 Звуки и вибрация при отправке: щелчки или пузыри, тон растёт с каждым этапом. Тон настраивается в настройках.",
+                      "\u2022 Над кожним повідомленням показуються дата й час.\n\u2022 У меню повідомлення новий пункт «Переслати»: текст копіюється на сторінку нового повідомлення.\n\u2022 Звуки й вібрація під час надсилання: клацання або бульбашки, тон росте з кожним етапом. Тон налаштовується в налаштуваннях.",
+                      "\u2022 Date and time are shown above every message.\n\u2022 New menu item \"Forward\": the text is copied to the new message page.\n\u2022 Sounds and vibration when sending: clicks or bubbles, the pitch rises with each stage. Pitch can be adjusted in settings."
+                  ),
                   "cl_1_5" to arrayOf(
                       "\u2022 Темы оформления: чёрная, светлая, графит и тёмно-синяя. Выбираются в настройках.",
                       "\u2022 Теми оформлення: чорна, світла, графіт і темно-синя. Вибираються в налаштуваннях.",
@@ -1490,6 +1589,33 @@ jobs:
               }
           }
 
+          class SliderView(c: Context, private var pos: Float, private val onChange: (Float) -> Unit) : View(c) {
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              override fun onDraw(canvas: Canvas) {
+                  val d = resources.displayMetrics.density
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  val tc = Ui.textColor(context)
+                  p.style = Paint.Style.FILL
+                  p.color = Color.argb(80, Color.red(tc), Color.green(tc), Color.blue(tc))
+                  canvas.drawRoundRect(RectF(0f, h / 2f - 3f * d, w, h / 2f + 3f * d), 3f * d, 3f * d, p)
+                  val cx = Math.max(h / 2f, Math.min(w - h / 2f, pos * w))
+                  p.color = tc
+                  canvas.drawCircle(cx, h / 2f, h / 2f - 2f * d, p)
+              }
+
+              override fun onTouchEvent(e: MotionEvent): Boolean {
+                  if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_MOVE) {
+                      parent?.requestDisallowInterceptTouchEvent(true)
+                      pos = Math.max(0f, Math.min(1f, e.x / width))
+                      onChange(pos)
+                      invalidate()
+                  }
+                  return true
+              }
+          }
+
           class ColorBarView(c: Context, private var pos: Float, private val onChange: (Float) -> Unit) : View(c) {
               private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -1611,7 +1737,7 @@ jobs:
                   head.addView(title)
                   root.addView(Ui.wrap(this, head))
 
-                  val versions = listOf("1.5", "1.4", "1.3", "1.2", "1.1")
+                  val versions = listOf("1.6", "1.5", "1.4", "1.3", "1.2", "1.1")
                   for (v in versions) {
                       val card = Ui.card(this)
                       card.addView(Ui.white(this, "v." + v, true))
@@ -1632,6 +1758,96 @@ jobs:
           }
           EOF
 
+          cat > wear/src/main/java/org/fossify/messages/wear/Sound.kt <<'EOF'
+          package org.fossify.messages.wear
+
+          import android.content.Context
+          import android.media.AudioAttributes
+          import android.media.AudioFormat
+          import android.media.AudioTrack
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.VibrationEffect
+          import android.os.Vibrator
+
+          object SoundFx {
+              private const val RATE = 22050
+
+              private fun buffer(kind: String, stage: Int, pitch: Float): ShortArray {
+                  val mult = when (stage) {
+                      1 -> 1.0
+                      2 -> 1.26
+                      else -> 1.587
+                  }
+                  val f = 600.0 * pitch * mult
+                  val ms = if (kind == "pop") 90 else 35
+                  val n = RATE * ms / 1000
+                  val out = ShortArray(n)
+                  var phase = 0.0
+                  val rnd = java.util.Random(1)
+                  for (i in 0 until n) {
+                      val t = i.toDouble() / n
+                      val attack = if (i < 20) i / 20.0 else 1.0
+                      val env = Math.exp(-6.0 * t) * attack
+                      val freq = if (kind == "pop") f * (1.0 + 1.6 * t) else f * 2.0
+                      phase += 2.0 * Math.PI * freq / RATE
+                      val noise = if (kind == "click") (rnd.nextDouble() * 2.0 - 1.0) * 0.5 else 0.0
+                      val tone = Math.sin(phase) * (if (kind == "click") 0.6 else 1.0)
+                      val v = (tone + noise) * env * 0.6
+                      out[i] = (v * Short.MAX_VALUE).toInt().coerceIn(-32768, 32767).toShort()
+                  }
+                  return out
+              }
+
+              fun play(c: Context, stage: Int) {
+                  val kind = Ui.soundKind(c)
+                  if (kind != "off") {
+                      val data = buffer(kind, stage, Ui.pitch(c))
+                      Thread {
+                          try {
+                              val track = AudioTrack.Builder()
+                                  .setAudioAttributes(
+                                      AudioAttributes.Builder()
+                                          .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                          .build()
+                                  )
+                                  .setAudioFormat(
+                                      AudioFormat.Builder()
+                                          .setSampleRate(RATE)
+                                          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                          .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                          .build()
+                                  )
+                                  .setBufferSizeInBytes(data.size * 2)
+                                  .setTransferMode(AudioTrack.MODE_STATIC)
+                                  .build()
+                              track.write(data, 0, data.size)
+                              track.play()
+                              Thread.sleep(data.size * 1000L / RATE + 80L)
+                              track.release()
+                          } catch (_: Exception) {
+                          }
+                      }.start()
+                  }
+                  if (Ui.vibrateOn(c)) {
+                      try {
+                          val v = c.getSystemService(Vibrator::class.java)
+                          v?.vibrate(VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE))
+                      } catch (_: Exception) {
+                      }
+                  }
+              }
+
+              fun test(c: Context) {
+                  val h = Handler(Looper.getMainLooper())
+                  play(c, 1)
+                  h.postDelayed({ play(c, 2) }, 300)
+                  h.postDelayed({ play(c, 3) }, 600)
+              }
+          }
+          EOF
+
           cat > wear/src/main/java/org/fossify/messages/wear/SettingsActivity.kt <<'EOF'
           package org.fossify.messages.wear
 
@@ -1645,6 +1861,7 @@ jobs:
           import android.view.GestureDetector
           import android.view.Gravity
           import android.view.MotionEvent
+          import android.view.View
           import android.view.ViewGroup
           import android.widget.CheckBox
           import android.widget.LinearLayout
@@ -1660,6 +1877,11 @@ jobs:
               private lateinit var lim150: CheckBox
               private lateinit var lim200: CheckBox
               private lateinit var delPhone: CheckBox
+              private lateinit var sndOff: CheckBox
+              private lateinit var sndClick: CheckBox
+              private lateinit var sndPop: CheckBox
+              private lateinit var vib: CheckBox
+              private lateinit var pitchBar: SliderView
               private lateinit var thBlack: CheckBox
               private lateinit var thLight: CheckBox
               private lateinit var thGraphite: CheckBox
@@ -1731,6 +1953,30 @@ jobs:
                   langEn = option(langCard, "English") { selectLang("en") }
                   root.addView(Ui.wrap(this, langCard))
 
+                  val sndCard = Ui.card(this)
+                  sndCard.addView(Ui.white(this, L.t(this, "sound_title"), true))
+                  sndOff = option(sndCard, L.t(this, "sound_off")) { selectSound("off") }
+                  sndClick = option(sndCard, L.t(this, "sound_click")) { selectSound("click") }
+                  sndPop = option(sndCard, L.t(this, "sound_pop")) { selectSound("pop") }
+                  vib = option(sndCard, L.t(this, "sound_vibrate")) { toggleVibrate() }
+                  root.addView(Ui.wrap(this, sndCard))
+
+                  val pitchCard = Ui.card(this)
+                  val pitchTitle = Ui.white(this, pitchText(Ui.pitchPos(this)), true)
+                  pitchCard.addView(pitchTitle)
+                  pitchBar = SliderView(this, Ui.pitchPos(this)) { pos ->
+                      getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putFloat(Ui.KEY_PITCH, pos).apply()
+                      pitchTitle.text = pitchText(pos)
+                  }
+                  val plp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 28))
+                  plp.topMargin = Ui.dp(this, 8)
+                  pitchCard.addView(pitchBar, plp)
+                  root.addView(Ui.wrap(this, pitchCard))
+
+                  val testPill = Ui.pill(this, L.t(this, "sound_test"))
+                  testPill.setOnClickListener { SoundFx.test(this) }
+                  root.addView(testPill)
+
                   val updCard = Ui.card(this)
                   updCard.addView(Ui.white(this, L.t(this, "update_check_title"), true))
                   updCheck = option(updCard, L.t(this, "update_check_opt")) { toggleUpdateCheck() }
@@ -1786,10 +2032,7 @@ jobs:
 
               override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
                   if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                      val loc = IntArray(2)
-                      bar.getLocationOnScreen(loc)
-                      downOnBar = ev.rawX >= loc[0] && ev.rawX <= loc[0] + bar.width &&
-                          ev.rawY >= loc[1] && ev.rawY <= loc[1] + bar.height
+                      downOnBar = hit(bar, ev) || hit(pitchBar, ev)
                   }
                   detector.onTouchEvent(ev)
                   return super.dispatchTouchEvent(ev)
@@ -1833,6 +2076,27 @@ jobs:
                   refresh()
               }
 
+              private fun pitchText(pos: Float): String =
+                  L.t(this, "pitch_title") + ": " + Math.round(600f * (0.5f + 1.5f * pos)) + " " + L.t(this, "hz")
+
+              private fun hit(v: View, ev: MotionEvent): Boolean {
+                  val loc = IntArray(2)
+                  v.getLocationOnScreen(loc)
+                  return ev.rawX >= loc[0] && ev.rawX <= loc[0] + v.width &&
+                      ev.rawY >= loc[1] && ev.rawY <= loc[1] + v.height
+              }
+
+              private fun selectSound(kind: String) {
+                  getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putString(Ui.KEY_SOUND, kind).apply()
+                  refresh()
+              }
+
+              private fun toggleVibrate() {
+                  getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit()
+                      .putBoolean(Ui.KEY_VIBRATE, !Ui.vibrateOn(this)).apply()
+                  refresh()
+              }
+
               private fun selectTheme(name: String) {
                   getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putString(Ui.KEY_THEME, name).apply()
                   recreate()
@@ -1866,6 +2130,11 @@ jobs:
                   ticks.isChecked = s == "ticks"
                   dots.isChecked = s == "dots"
                   delPhone.isChecked = Ui.deleteOnPhone(this)
+                  val sk = Ui.soundKind(this)
+                  sndOff.isChecked = sk == "off"
+                  sndClick.isChecked = sk == "click"
+                  sndPop.isChecked = sk == "pop"
+                  vib.isChecked = Ui.vibrateOn(this)
                   val th = Ui.theme(this)
                   thBlack.isChecked = th == "black"
                   thLight.isChecked = th == "light"
