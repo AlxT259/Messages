@@ -924,7 +924,7 @@ jobs:
               fun pitchPos(c: Context): Float =
                   c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat(KEY_PITCH, 0.3333f)
 
-              fun pitch(c: Context): Float = 0.5f + 1.5f * pitchPos(c)
+              fun pitch(c: Context): Float = 0.75f
 
               fun bgTextColor(c: Context): Int {
                   val b = bg(c)
@@ -1829,10 +1829,10 @@ jobs:
                                   .setBufferSizeInBytes(data.size * 2)
                                   .setTransferMode(AudioTrack.MODE_STATIC)
                                   .build()
+                              track.write(data, 0, data.size)
                               if (track.state != AudioTrack.STATE_INITIALIZED) {
                                   fail(c, "audio not initialized")
                               }
-                              track.write(data, 0, data.size)
                               track.play()
                               Thread.sleep(data.size * 1000L / RATE + 120L)
                               track.release()
@@ -1897,7 +1897,6 @@ jobs:
               private lateinit var sndClick: CheckBox
               private lateinit var sndPop: CheckBox
               private lateinit var vib: CheckBox
-              private lateinit var pitchBar: SliderView
               private lateinit var thBlack: CheckBox
               private lateinit var thLight: CheckBox
               private lateinit var thGraphite: CheckBox
@@ -1977,22 +1976,6 @@ jobs:
                   vib = option(sndCard, L.t(this, "sound_vibrate")) { toggleVibrate() }
                   root.addView(Ui.wrap(this, sndCard))
 
-                  val pitchCard = Ui.card(this)
-                  val pitchTitle = Ui.white(this, pitchText(Ui.pitchPos(this)), true)
-                  pitchCard.addView(pitchTitle)
-                  pitchBar = SliderView(this, Ui.pitchPos(this)) { pos ->
-                      getSharedPreferences(Ui.PREFS, MODE_PRIVATE).edit().putFloat(Ui.KEY_PITCH, pos).apply()
-                      pitchTitle.text = pitchText(pos)
-                  }
-                  val plp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 28))
-                  plp.topMargin = Ui.dp(this, 8)
-                  pitchCard.addView(pitchBar, plp)
-                  root.addView(Ui.wrap(this, pitchCard))
-
-                  val testPill = Ui.pill(this, L.t(this, "sound_test"))
-                  testPill.setOnClickListener { SoundFx.test(this) }
-                  root.addView(testPill)
-
                   val updCard = Ui.card(this)
                   updCard.addView(Ui.white(this, L.t(this, "update_check_title"), true))
                   updCheck = option(updCard, L.t(this, "update_check_opt")) { toggleUpdateCheck() }
@@ -2048,7 +2031,7 @@ jobs:
 
               override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
                   if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                      downOnBar = hit(bar, ev) || hit(pitchBar, ev)
+                      downOnBar = hit(bar, ev)
                   }
                   detector.onTouchEvent(ev)
                   return super.dispatchTouchEvent(ev)
@@ -2091,9 +2074,6 @@ jobs:
                   Ui.sendNotif(this)
                   refresh()
               }
-
-              private fun pitchText(pos: Float): String =
-                  L.t(this, "pitch_title") + ": " + Math.round(600f * (0.5f + 1.5f * pos)) + " " + L.t(this, "hz")
 
               private fun hit(v: View, ev: MotionEvent): Boolean {
                   val loc = IntArray(2)
