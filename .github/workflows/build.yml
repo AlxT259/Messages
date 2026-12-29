@@ -1450,9 +1450,9 @@ jobs:
                   "version" to arrayOf("Версия", "Версія", "Version"),
                   "changelog" to arrayOf("Список изменений", "Список змін", "Changelog"),
                   "cl_1_6" to arrayOf(
-                      "\u2022 Над каждым сообщением показываются дата и время.\n\u2022 В меню сообщения новый пункт «Переслать»: текст копируется на страницу нового сообщения.\n\u2022 Звуки и вибрация при отправке: щелчки или пузыри, тон растёт с каждым этапом. Тон настраивается в настройках.",
-                      "\u2022 Над кожним повідомленням показуються дата й час.\n\u2022 У меню повідомлення новий пункт «Переслати»: текст копіюється на сторінку нового повідомлення.\n\u2022 Звуки й вібрація під час надсилання: клацання або бульбашки, тон росте з кожним етапом. Тон налаштовується в налаштуваннях.",
-                      "\u2022 Date and time are shown above every message.\n\u2022 New menu item \"Forward\": the text is copied to the new message page.\n\u2022 Sounds and vibration when sending: clicks or bubbles, the pitch rises with each stage. Pitch can be adjusted in settings."
+                      "\u2022 Над каждым сообщением показываются дата и время.\n\u2022 В меню сообщения новый пункт «Переслать»: текст копируется на страницу нового сообщения.\n\u2022 Звуки и вибрация при отправке: щелчки или пузыри, тон растёт с каждым этапом.",
+                      "\u2022 Над кожним повідомленням показуються дата й час.\n\u2022 У меню повідомлення новий пункт «Переслати»: текст копіюється на сторінку нового повідомлення.\n\u2022 Звуки й вібрація під час надсилання: клацання або бульбашки, тон росте з кожним етапом.",
+                      "\u2022 Date and time are shown above every message.\n\u2022 New menu item \"Forward\": the text is copied to the new message page.\n\u2022 Sounds and vibration when sending: clicks or bubbles, the pitch rises with each stage."
                   ),
                   "cl_1_5" to arrayOf(
                       "\u2022 Темы оформления: чёрная, светлая, графит и тёмно-синяя. Выбираются в настройках.",
@@ -1785,7 +1785,9 @@ jobs:
                   val f = 600.0 * pitch * mult
                   val ms = if (kind == "pop") 140 else 60
                   val n = RATE * ms / 1000
-                  val out = ShortArray(n)
+                  val pre = RATE / 10
+                  val post = RATE / 10
+                  val out = ShortArray(pre + n + post)
                   var phase = 0.0
                   val rnd = java.util.Random(1)
                   for (i in 0 until n) {
@@ -1797,7 +1799,7 @@ jobs:
                       val noise = if (kind == "click") (rnd.nextDouble() * 2.0 - 1.0) * 0.5 else 0.0
                       val tone = Math.sin(phase) * (if (kind == "click") 0.6 else 1.0)
                       val v = (tone + noise) * env * 0.9
-                      out[i] = (v * Short.MAX_VALUE).toInt().coerceIn(-32768, 32767).toShort()
+                      out[pre + i] = (v * Short.MAX_VALUE).toInt().coerceIn(-32768, 32767).toShort()
                   }
                   return out
               }
